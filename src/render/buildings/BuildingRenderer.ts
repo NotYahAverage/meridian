@@ -90,6 +90,23 @@ export function lodGeometry(b: Pick<Building, 'cx' | 'cz' | 'angle' | 'hw' | 'hd
   return g.build(b.cx, b.cz, b.angle, b.hd, b.y);
 }
 
+/** Distance along the ray to the nearest triangle standing above the ground (yards, paving and lawn don't count). */
+export function rayHitsBuilding(ray: THREE.Ray, geo: BuiltGeometry, baseY: number, maxY: number): number | null {
+  const { pos, idx } = geo;
+  const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), hit = new THREE.Vector3();
+  let best: number | null = null;
+  for (let t = 0; t < idx.length; t += 3) {
+    a.fromArray(pos, idx[t] * 3);
+    b.fromArray(pos, idx[t + 1] * 3);
+    c.fromArray(pos, idx[t + 2] * 3);
+    if (Math.max(a.y, b.y, c.y) < baseY + 0.6) continue;
+    if (!ray.intersectTriangle(a, b, c, false, hit) || hit.y > baseY + maxY) continue;
+    const d = hit.distanceTo(ray.origin);
+    if (best === null || d < best) best = d;
+  }
+  return best;
+}
+
 export function buildingChunk(b: { cx: number; cz: number }): number {
   const cx = Math.min(CHUNKS - 1, Math.max(0, Math.floor(b.cx / CHUNK_SIZE)));
   const cz = Math.min(CHUNKS - 1, Math.max(0, Math.floor(b.cz / CHUNK_SIZE)));
@@ -474,6 +491,10 @@ export class BuildingRenderer {
     if (code === undefined) this.highlights.clear();
     else for (const [id, c] of this.highlights) if (c === code) this.highlights.delete(id);
     this.stateTimer = 0;
+  }
+
+  geometryOf(id: number): BuiltGeometry | undefined {
+    return this.cache.get(id)?.geo;
   }
 
   heightOf(id: number): number {

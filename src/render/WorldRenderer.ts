@@ -11,7 +11,8 @@ import { WORLD_SIZE, DAYS_PER_MONTH } from '../sim/constants';
 import { ROAD_TYPES } from '../sim/roads/RoadTypes';
 import type { AssetLibrary } from './assets/AssetLibrary';
 import { seasonUniforms } from './assets/AssetMaterials';
-import { BuildingRenderer } from './buildings/BuildingRenderer';
+import { BuildingRenderer, rayHitsBuilding } from './buildings/BuildingRenderer';
+import { SERVICE_BY_ID } from '../sim/services/ServiceTypes';
 import { TransitRenderer } from './transit/TransitRenderer';
 import { Precipitation } from './effects/Precipitation';
 import { Effects } from './effects/Effects';
@@ -299,7 +300,6 @@ export class WorldRenderer {
     return null;
   }
 
-  /** Nearest building whose box the ray passes through. */
   /** Vehicle under the cursor (ray against each vehicle's oriented box). */
   /** The person on foot under the cursor (nearest along the ray), if any. */
   pickPerson(ndc: THREE.Vector2, camera: THREE.Camera): number | null {
@@ -366,6 +366,7 @@ export class WorldRenderer {
     return best;
   }
 
+  /** Nearest building the ray touches. */
   pickBuilding(ndc: THREE.Vector2, camera: THREE.Camera, ground: THREE.Vector3 | null): number | null {
     this.raycaster.setFromCamera(ndc, camera);
     const ray = this.raycaster.ray;
@@ -394,12 +395,14 @@ export class WorldRenderer {
       local.copy(ray).applyMatrix4(inv);
       box.min.set(-b.hw, -0.5, -b.hd);
       box.max.set(b.hw, h, b.hd);
-      if (local.intersectBox(box, hit)) {
-        const t = hit.applyMatrix4(m).distanceTo(ray.origin);
-        if (t < bestT) {
-          bestT = t;
-          best = id;
-        }
+      if (!local.intersectBox(box, hit)) continue;
+      // Parks and utilities are mostly open ground, so their whole lot picks them; anything else only by what's built.
+      const category = b.kind === 'service' ? SERVICE_BY_ID.get(b.typeId)?.category : undefined;
+      const geo = category === 'parks' || category === 'utilities' ? undefined : this.buildings.geometryOf(id);
+      const t = geo ? rayHitsBuilding(ray, geo, b.y, h) : hit.applyMatrix4(m).distanceTo(ray.origin);
+      if (t !== null && t < bestT) {
+        bestT = t;
+        best = id;
       }
     }
     if (best !== null && ground) {
