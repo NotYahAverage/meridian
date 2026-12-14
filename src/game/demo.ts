@@ -1,5 +1,5 @@
 import { City } from '../sim/City';
-import { buildRoad, createLine, fillZone, placeService, placeStop, previewRoad, snap } from '../sim/CityCommands';
+import { buildRoad, createLine, fillZone, placeArea, placeService, placeStop, previewRoad, snap } from '../sim/CityCommands';
 import { fastForward } from '../sim/CitySim';
 import type { RoadTypeId } from '../sim/roads/RoadTypes';
 import { BuildingState, Zone } from '../sim/types';
@@ -42,8 +42,7 @@ export function buildDemoCity(seed: number, preset: MapPreset = 'coastal'): City
     }
     return false;
   };
-  place('wind_turbine', x0 + 40, z0 - 40);
-  place('wind_turbine', x0 + 70, z0 + 40);
+  placeArea(city, 'wind_turbine', x0 + 30, z0 - 80, x0 + 100, z0 - 20);
   place('coal_plant', x0 + 470, z0 + 240);
   place('water_tower', x0 + 150, z0 + 30);
   place('water_tower', x0 + 200, z0 - 30);

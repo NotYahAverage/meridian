@@ -186,18 +186,18 @@ export class Ghost {
   }
 
   /** A translucent building on the lot: a service by type id, or a design (style, storeys and look). */
-  showBuilding(typeId: string, frame: LotFrame, valid: boolean, design?: { style: string; floors: number; level: number; look: Movement }): void {
+  showBuilding(typeId: string, frame: LotFrame | LotFrame[], valid: boolean, design?: { style: string; floors: number; level: number; look: Movement }): void {
     const st = SERVICE_BY_ID.get(typeId);
     if (!st && !design) return;
-    const o = frame.obb;
-    const key = `${typeId}|${o.cx.toFixed(1)}|${o.cz.toFixed(1)}|${o.angle.toFixed(3)}`;
+    const lots = Array.isArray(frame) ? frame : [frame];
+    const key = `${typeId}|${lots.map(({ obb: o }) => `${o.cx.toFixed(1)},${o.cz.toFixed(1)},${o.hw.toFixed(1)},${o.hd.toFixed(1)},${o.angle.toFixed(3)}`).join('|')}`;
     this.bldU.uGhostColor.value.copy(valid ? OK : BAD);
     if (key === this.bldKey) return;
     this.clearBuilding();
     this.bldKey = key;
     const spec = design ?? { style: st!.style, floors: 2, level: 1, look: undefined };
-    const geo = generateBuilding({ style: spec.style as never, w: o.hw * 2, d: o.hd * 2, floors: spec.floors, level: spec.level, seed: 4242, look: spec.look }, o.cx, o.cz, o.angle, frame.y + 0.05);
-    this.bldMesh = new THREE.Mesh(mergeBuilt([{ geo, slot: -1, baseY: frame.y }]), this.bldMat);
+    const parts = lots.map(({ obb: o, y }) => ({ geo: generateBuilding({ style: spec.style as never, w: o.hw * 2, d: o.hd * 2, floors: spec.floors, level: spec.level, seed: 4242, look: spec.look }, o.cx, o.cz, o.angle, y + 0.05), slot: -1, baseY: y }));
+    this.bldMesh = new THREE.Mesh(mergeBuilt(parts), this.bldMat);
     this.bldMesh.renderOrder = 4;
     this.group.add(this.bldMesh);
   }

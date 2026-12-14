@@ -431,6 +431,56 @@ const recycling: Gen = (g, b, r) => {
   g.prop({ kind: 'car', x: x0 + 6, y: 0.05, z: 4, rot: Math.PI / 2, variant: VM.garbage, color: 0x2f7d4a });
 };
 
+/** A park dragged bigger than one lot: a loop drive, cross walks, lakes, meadows, ball fields and woods. */
+function grandPark(g: GeoBuilder, b: GenInput, r: Rng): void {
+  const { w, d } = b;
+  const s = b.seed & 127;
+  g.ground(-w / 2, 0, w / 2, d, m(c(0x5b8a38), P.GRASS, s, 3, 3), 0.05);
+  const path = m(c(0xc4b89e), P.PAVING, s);
+  const inset = Math.min(12, d * 0.12);
+  const paths: [number, number, number, number][] = [
+    [-w / 2 + inset, inset, w / 2 - inset, inset + 4],
+    [-w / 2 + inset, d - inset - 4, w / 2 - inset, d - inset],
+    [-w / 2 + inset, inset, -w / 2 + inset + 4, d - inset],
+    [w / 2 - inset - 4, inset, w / 2 - inset, d - inset],
+  ];
+  // Walks across the short way every 90 m or so, and one down each long axis.
+  const nx = Math.max(1, Math.round(w / 90)), nz = Math.max(1, Math.round(d / 120));
+  for (let i = 1; i <= nx; i++) { const x = -w / 2 + (w * i) / (nx + 1); paths.push([x - 1.5, 0, x + 1.5, d]); }
+  for (let i = 1; i <= nz; i++) { const z = (d * i) / (nz + 1); paths.push([-w / 2, z - 1.5, w / 2, z + 1.5]); }
+  for (const [x0, z0, x1, z1] of paths) g.ground(x0, z0, x1, z1, path, 0.07);
+  // Lakes, meadows and ball fields go in the open cells between the walks; woods fill the rest.
+  const clear: [number, number, number][] = [];
+  const cw = w / (nx + 1), cd = d / (nz + 1);
+  for (let i = 0; i <= nx; i++) {
+    for (let j = 0; j <= nz; j++) {
+      const x = -w / 2 + cw * (i + 0.5), z = cd * (j + 0.5);
+      const rad = Math.min(cw, cd) * r.range(0.24, 0.36);
+      const what = (i * 2 + j + s) % 4;
+      if (what === 3 || rad < 6) continue;
+      clear.push([x, z, rad + 2]);
+      if (what === 0) {
+        g.cylinder(x, z, rad, rad, -0.2, 0.09, 24, m(c(0x8c7d62), P.DIRT, s), m(c(0x3a7f8f), P.WATER, s));
+        g.cylinder(x + rad * 0.6, z + rad * 0.3, rad * 0.6, rad * 0.6, -0.2, 0.1, 18, m(c(0x8c7d62), P.DIRT, s), m(c(0x3a7f8f), P.WATER, s));
+      } else if (what === 1) {
+        g.cylinder(x, z, rad, rad, 0, 0.08, 24, m(c(0x79a84a), P.GRASS, s), m(c(0x79a84a), P.GRASS, s));
+      } else {
+        g.cylinder(x, z, rad * 0.8, rad * 0.8, 0, 0.09, 20, m(c(0xb0753f), P.DIRT, s), m(c(0xb0753f), P.DIRT, s));
+        g.cylinder(x, z, rad * 0.45, rad * 0.45, 0, 0.11, 16, m(c(0x5f8a3e), P.GRASS, s), m(c(0x5f8a3e), P.GRASS, s));
+      }
+    }
+  }
+  const onPath = (x: number, z: number) => paths.some(([x0, z0, x1, z1]) => x > x0 - 2 && x < x1 + 2 && z > z0 - 2 && z < z1 + 2);
+  // shortcut: capped at 1200 trees; raise it if huge parks look bare.
+  let left = Math.min(1200, Math.round((w * d) / 110));
+  for (let tries = left * 3; tries > 0 && left > 0; tries--) {
+    const x = r.range(-w / 2 + 2, w / 2 - 2), z = r.range(2, d - 2);
+    if (onPath(x, z) || clear.some(([cx, cz, rad]) => (x - cx) ** 2 + (z - cz) ** 2 < rad * rad)) continue;
+    g.prop({ kind: 'tree', x, y: 0, z, rot: r.next() * 6.28, scale: r.range(0.7, 1.15), variant: r.int(0, 2) });
+    left--;
+  }
+}
+
 function park(g: GeoBuilder, b: GenInput, r: Rng, kind: 'small' | 'plaza' | 'town' | 'large'): void {
   const { w, d } = b;
   const s = b.seed & 127;
@@ -476,7 +526,7 @@ function park(g: GeoBuilder, b: GenInput, r: Rng, kind: 'small' | 'plaza' | 'tow
 const parkSmall: Gen = (g, b, r) => park(g, b, r, 'small');
 const plaza: Gen = (g, b, r) => park(g, b, r, 'plaza');
 const parkTown: Gen = (g, b, r) => park(g, b, r, 'town');
-const parkLarge: Gen = (g, b, r) => park(g, b, r, 'large');
+const parkLarge: Gen = (g, b, r) => (b.w > 80 || b.d > 60 ? grandPark(g, b, r) : park(g, b, r, 'large'));
 
 /** Thin painted line on the ground from (x0, z0) to (x1, z1). */
 function line(g: GeoBuilder, x0: number, z0: number, x1: number, z1: number, wdt: number, mat: Mat, lift = 0.09): void {

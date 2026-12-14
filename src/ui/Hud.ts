@@ -799,6 +799,7 @@ function serviceTip(st: ServiceType, cost = st.cost): HTMLElement {
   if (st.tourism) rows.push(['Tourism', `up to ${formatMoney(st.tourism)}/month`]);
   if (st.kind === 'landmark') rows.push(['Leisure', `${st.radius} m radius`]);
   if (st.unique) rows.push(['Limit', 'One per city']);
+  if (st.area) rows.push(['Placement', st.area === 'one' ? 'Drag out any size' : 'Drag to fill an area']);
   return tipBox(st.name, st.description, rows);
 }
 

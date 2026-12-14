@@ -43,7 +43,7 @@ import { conformTerrain } from './world/TerrainConform';
 import { Disasters } from './world/Disasters';
 import { Achievements } from './progress/Achievements';
 import type { ScenarioState } from './progress/Scenarios';
-import { SERVICE_BY_ID } from './services/ServiceTypes';
+import { AREA_ROAD_REACH, SERVICE_BY_ID } from './services/ServiceTypes';
 import { ZoneMap } from './zoning/ZoneMap';
 import { BikeRequests } from './mobility/BikeRequests';
 import { BuildingState, Problem } from './types';
@@ -461,11 +461,13 @@ export class City {
     const fx = b.cx + sa * b.hd;
     const fz = b.cz - ca * b.hd;
     const zonedOnly = b.kind === 'zoned';
-    const hit = this.roads.nearestSegment(fx, fz, 30, (s) => !zonedOnly || ROAD_TYPES[s.type].zoning);
-    if (hit && hit.proj.dist <= ROAD_TYPES[hit.seg.type].halfWidth + 6) {
+    // Areas (side 0) stand off the street; any road within reach serves them.
+    const off = b.side === 0;
+    const hit = this.roads.nearestSegment(off ? b.cx : fx, off ? b.cz : fz, off ? AREA_ROAD_REACH + Math.max(b.hw, b.hd) : 30, (s) => !zonedOnly || ROAD_TYPES[s.type].zoning);
+    if (hit && (off || hit.proj.dist <= ROAD_TYPES[hit.seg.type].halfWidth + 6)) {
       this.buildings.attach(b, hit.seg.id);
       b.segS = hit.proj.s;
-      b.side = hit.proj.side;
+      if (!off) b.side = hit.proj.side;
       b.problems &= ~Problem.NoRoad;
     } else {
       this.buildings.detach(b);

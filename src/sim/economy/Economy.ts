@@ -2,7 +2,7 @@ import type { Building, Buildings } from '../buildings/Buildings';
 import { TICKS_PER_MONTH } from '../constants';
 import type { RoadNetwork } from '../roads/RoadNetwork';
 import { REGIONAL_ROAD_NAME, ROAD_TYPES } from '../roads/RoadTypes';
-import { SERVICE_BY_ID } from '../services/ServiceTypes';
+import { serviceOf } from '../services/ServiceTypes';
 
 /** Bike lane upkeep per metre (none, painted, protected); matches BIKE_LANE in CityCommands. */
 const BIKE_UPKEEP = [0, 0.04, 0.1];
@@ -191,7 +191,7 @@ export class Economy {
     expense['Road maintenance'] = roads;
     for (const b of buildings.all.values()) {
       if (b.kind !== 'service') continue;
-      const st = SERVICE_BY_ID.get(b.typeId);
+      const st = serviceOf(b);
       if (!st) continue;
       const key = SERVICE_EXPENSE[st.kind];
       const factor = b.state === BuildingState.Construction ? 0.25 : 1;

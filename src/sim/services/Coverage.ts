@@ -3,7 +3,7 @@ import type { Building } from '../buildings/Buildings';
 import type { Buildings } from '../buildings/Buildings';
 import { GRID_CELL, GRID_RES } from '../constants';
 import { BuildingState } from '../types';
-import { COVERAGE_KINDS, type CoverageKind, SERVICE_BY_ID, type ServiceType } from './ServiceTypes';
+import { COVERAGE_KINDS, type CoverageKind, SERVICE_BY_ID, type ServiceType, serviceOf } from './ServiceTypes';
 
 export interface ServiceStatus {
   load: number;
@@ -87,7 +87,7 @@ export class Coverage {
       if (++done % perStep === 0) yield;
       // Removed while this was running.
       if (!buildings.get(b.id)) continue;
-      const st = SERVICE_BY_ID.get(b.typeId);
+      const st = serviceOf(b);
       if (!st || st.radius <= 0) continue;
       if (!Coverage.isOperational(b)) {
         status.set(b.id, { load: 0, effectiveness: 0 });

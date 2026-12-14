@@ -1,7 +1,7 @@
 import type * as THREE from 'three';
 import { formatMoney } from '../core/math';
 import { buildingsCutOffBy, bulldozeBuilding, bulldozeRoad, removeStop, roadRefund } from '../sim/CityCommands';
-import { SERVICE_BY_ID } from '../sim/services/ServiceTypes';
+import { serviceOf } from '../sim/services/ServiceTypes';
 import { BuildingState } from '../sim/types';
 import { ARCHETYPE_BY_ID } from '../sim/buildings/Archetypes';
 import { type CursorLabel, type PointerInfo, Tool } from './Tool';
@@ -105,7 +105,7 @@ export class BulldozeTool extends Tool {
     const b = city.buildings.get(this.target.id);
     if (!b) return null;
     if (b.kind === 'service') {
-      const st = SERVICE_BY_ID.get(b.typeId)!;
+      const st = serviceOf(b)!;
       const refund = Math.round(st.cost * (b.state === BuildingState.Construction ? 0.9 : 0.25));
       return { title: `Demolish ${st.name}`, lines: [`Refund ${formatMoney(refund)}`] };
     }

@@ -205,7 +205,7 @@ export const CHAPTERS: Chapter[] = [
       { text: () => 'Open Utilities.', ui: () => rail('utilities'), done: (g) => trayOpen(g, 'utilities') || hasKind(g, 'power') },
       { text: () => 'Pick Wind Turbine.', ui: () => card('Wind Turbine'), done: (g) => placing(g, 'wind_turbine') || hasKind(g, 'power') },
       {
-        text: () => 'Place it beside one of your streets.',
+        text: () => 'Click open land near your streets (drag for a whole wind farm).',
         why: 'Nothing gets built without electricity. Power travels along the road network to every building it reaches.',
         map: (g) => spotFor(g, 'wind_turbine', 'It fits here'),
         problem: (g) => (placing(g, 'wind_turbine') && !spotFor(g, 'wind_turbine', '') ? 'There’s no room beside your streets: build one more street into open land.' : null),

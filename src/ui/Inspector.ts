@@ -16,7 +16,7 @@ import { metroProblemText } from '../sim/transit/Metro';
 import { streetOf } from '../sim/CitySim';
 import { ROAD_TYPES, segmentCapacity } from '../sim/roads/RoadTypes';
 import { LANDFILL_CAPACITY } from '../sim/services/Coverage';
-import { COVERAGE_KINDS, COVERAGE_LABEL, SERVICE_BY_ID } from '../sim/services/ServiceTypes';
+import { COVERAGE_KINDS, COVERAGE_LABEL, SERVICE_BY_ID, serviceOf } from '../sim/services/ServiceTypes';
 import { FIELD_BY_ID } from '../sim/research/Knowledge';
 import { BuildingState, Problem, ZONE_INFO, isResidential } from '../sim/types';
 import type { Selection } from '../tools/InspectTool';
@@ -277,7 +277,7 @@ export class Inspector {
         this.game.select(null);
         return;
       }
-      const st = b.kind === 'service' ? SERVICE_BY_ID.get(b.typeId) : undefined;
+      const st = b.kind === 'service' ? serviceOf(b) : undefined;
       const arch = ARCHETYPE_BY_ID.get(b.typeId);
       const centre = city.research.centers.get(b.id);
       const trial = b.typeId === 'proto' ? city.design.trialOf(b.id) : undefined;

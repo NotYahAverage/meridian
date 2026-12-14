@@ -8,7 +8,7 @@ import { TRANSIT_UNLOCK, roadUnlocked, ZONE_UNLOCK } from './progress/Progress';
 import type { RoadNode, RoadSegment } from './roads/RoadNetwork';
 import { type RoadPlan, type Snap, planParams, planRoad, snapPoint, subCurveControl } from './roads/RoadPlanner';
 import { isFreeway, ROAD_TYPES, type RoadTypeId, canBeOneWay } from './roads/RoadTypes';
-import { SERVICE_BY_ID, type ServiceType } from './services/ServiceTypes';
+import { AREA_ROAD_REACH, SERVICE_BY_ID, type ServiceType, serviceOf, sizedType } from './services/ServiceTypes';
 import { BUS, type BusStop, type TransitLine } from './transit/Transit';
 import { METRO_UNLOCK, type MetroLine } from './transit/Metro';
 import { BuildingState, Zone } from './types';
@@ -129,8 +129,9 @@ export function buildingsCutOffBy(city: City, segId: number): Building[] {
     const fx = b.cx + sa * b.hd;
     const fz = b.cz - ca * b.hd;
     const zonedOnly = b.kind === 'zoned';
-    const hit = city.roads.nearestSegment(fx, fz, 30, (s) => s.id !== segId && (!zonedOnly || ROAD_TYPES[s.type].zoning));
-    if (!hit || hit.proj.dist > ROAD_TYPES[hit.seg.type].halfWidth + 6) out.push(b);
+    const off = b.side === 0;
+    const hit = city.roads.nearestSegment(off ? b.cx : fx, off ? b.cz : fz, off ? AREA_ROAD_REACH + Math.max(b.hw, b.hd) : 30, (s) => s.id !== segId && (!zonedOnly || ROAD_TYPES[s.type].zoning));
+    if (!hit || (!off && hit.proj.dist > ROAD_TYPES[hit.seg.type].halfWidth + 6)) out.push(b);
   }
   return out;
 }
@@ -382,7 +383,15 @@ export function placeService(city: City, typeId: string, x: number, z: number, f
   const cost = city.research.costOf(st);
   if (!city.economy.spend(cost)) return err('Not enough money');
   for (const c of pv.conflicts) city.removeBuilding(c.id, 'replace');
-  const f = pv.frame;
+  const b = addService(city, st, pv.frame);
+  city.coverageDirty = true;
+  city.recomputeUtilities();
+  city.events.emit('built', { x: b.cx, z: b.cz, kind: 'service' });
+  return { ok: true, cost, building: b };
+}
+
+/** Puts a paid-for service building on its lot. */
+function addService(city: City, st: ServiceType, f: LotFrame): Building {
   const b = newBuilding({
     kind: 'service',
     typeId: st.id,
@@ -408,10 +417,95 @@ export function placeService(city: City, typeId: string, x: number, z: number, f
   // Its id exists now: the centre takes its identity from the site.
   if (st.kind === 'research') city.research.onCenterPlaced(b);
   if (st.id === 'cargo_port') dredgeBerth(city, b);
+  return b;
+}
+
+// -- Areas ---------------------------------------------------------------------
+
+export interface AreaPreview {
+  valid: boolean;
+  error?: string;
+  type: ServiceType;
+  /** One lot per building the area will get (a park is a single big one). */
+  lots: LotFrame[];
+  conflicts: Building[];
+  cost: number;
+}
+
+const AREA_MAX_SIDE = 640;
+const AREA_MAX_UNITS = 60;
+
+/** An area dragged from (ax, az) to (bx, bz), squared to the nearest street. A click gives one unit. */
+export function previewArea(city: City, typeId: string, ax: number, az: number, bx: number, bz: number): AreaPreview {
+  const st = SERVICE_BY_ID.get(typeId);
+  if (!st?.area) throw new Error(`${typeId} is not an area`);
+  const res: AreaPreview = { valid: false, type: st, lots: [], conflicts: [], cost: 0 };
+  const usable = (s: RoadSegment) => !isFreeway(s.type) && !s.elevated;
+  const near = city.roads.nearestSegment(ax, az, AREA_ROAD_REACH * 2, usable);
+  let angle = 0;
+  if (near) {
+    const p: PolyPoint = { x: 0, z: 0, tx: 0, tz: 0, i: 0 };
+    pointAt(near.seg.poly, near.proj.s, p);
+    angle = Math.atan2(p.tz, p.tx);
+  }
+  const ca = Math.cos(angle), sa = Math.sin(angle);
+  const du = (bx - ax) * ca + (bz - az) * sa;
+  const dv = -(bx - ax) * sa + (bz - az) * ca;
+  // Smaller than one unit: that unit, centred under the pointer. Otherwise it grows from the first corner.
+  const side = (d: number, min: number) => (Math.abs(d) <= min ? { size: min, mid: d / 2 } : { size: Math.min(AREA_MAX_SIDE, Math.abs(d)), mid: (Math.sign(d) * Math.min(AREA_MAX_SIDE, Math.abs(d))) / 2 });
+  const u = side(du, st.w), v = side(dv, st.d);
+  const lot = (lu: number, lv: number, w: number, d: number): LotFrame | null => {
+    const cx = ax + lu * ca - lv * sa, cz = az + lu * sa + lv * ca;
+    const hit = city.roads.nearestSegment(cx, cz, AREA_ROAD_REACH + Math.max(w, d) / 2, usable);
+    if (!hit) return null;
+    const o = { cx, cz, angle, hw: w / 2, hd: d / 2 };
+    const [minX, minZ, maxX, maxZ] = obbBounds(o);
+    const y = [[cx, cz], [minX, minZ], [maxX, minZ], [minX, maxZ], [maxX, maxZ]].reduce((sum, [x, z]) => sum + city.terrain.sampleBase(x, z), 0) / 5 + 0.2;
+    // Side 0: it has no kerb frontage, so it never takes up room along the street.
+    return { seg: hit.seg, s: hit.proj.s, side: 0, obb: o, y };
+  };
+  if (city.peakPopulation < st.unlockPopulation) res.error = `Unlocks at ${formatInt(st.unlockPopulation)} population`;
+  let why: string | undefined;
+  if (st.area === 'one') {
+    const f = lot(u.mid, v.mid, u.size, v.size);
+    if (f) {
+      res.lots.push(f);
+      why = groundProblem(city, f.obb) ?? overlapProblem(city, f.obb, res.conflicts);
+      res.cost = city.research.costOf(sizedType(st, f.obb.hw, f.obb.hd));
+    }
+  } else {
+    const gap = st.gap ?? 0;
+    const nu = Math.max(1, Math.floor((u.size + gap) / (st.w + gap)));
+    const nv = Math.max(1, Math.floor((v.size + gap) / (st.d + gap)));
+    for (let i = 0; i < nu && res.lots.length < AREA_MAX_UNITS; i++) {
+      for (let j = 0; j < nv && res.lots.length < AREA_MAX_UNITS; j++) {
+        const f = lot(u.mid + (i - (nu - 1) / 2) * (st.w + gap), v.mid + (j - (nv - 1) / 2) * (st.d + gap), st.w, st.d);
+        if (!f) continue;
+        // A farm fits itself around what's there: no unit goes on a road, water or someone's home.
+        const hits: Building[] = [];
+        const bad = groundProblem(city, f.obb) ?? overlapProblem(city, f.obb, hits) ?? (hits.length ? 'Overlaps buildings' : undefined);
+        if (bad) why = bad;
+        else res.lots.push(f);
+      }
+    }
+    res.cost = res.lots.length * city.research.costOf(st);
+    if (res.lots.length) why = undefined;
+  }
+  res.error ??= why ?? (!res.lots.length ? 'Too far from any road' : !city.economy.canAfford(res.cost) ? 'Not enough money' : undefined);
+  res.valid = !res.error;
+  return res;
+}
+
+export function placeArea(city: City, typeId: string, ax: number, az: number, bx: number, bz: number): CommandResult & { buildings?: Building[] } {
+  const pv = previewArea(city, typeId, ax, az, bx, bz);
+  if (!pv.valid) return err(pv.error ?? 'Cannot place here');
+  if (!city.economy.spend(pv.cost)) return err('Not enough money');
+  for (const c of pv.conflicts) city.removeBuilding(c.id, 'replace');
+  const buildings = pv.lots.map((f) => addService(city, pv.type, f));
   city.coverageDirty = true;
   city.recomputeUtilities();
-  city.events.emit('built', { x: b.cx, z: b.cz, kind: 'service' });
-  return { ok: true, cost, building: b };
+  city.events.emit('built', { x: buildings[0].cx, z: buildings[0].cz, kind: 'service' });
+  return { ok: true, cost: pv.cost, buildings };
 }
 
 // -- Prototypes ----------------------------------------------------------------
@@ -522,7 +616,7 @@ export function bulldozeBuilding(city: City, id: number): CommandResult {
   if (!b) return err('Building not found');
   let refund = 0;
   if (b.kind === 'service') {
-    const st = SERVICE_BY_ID.get(b.typeId);
+    const st = serviceOf(b);
     if (st) refund = Math.round(city.research.costOf(st) * (b.state === BuildingState.Construction ? 0.9 : 0.25));
   }
   city.removeBuilding(id, 'bulldoze');

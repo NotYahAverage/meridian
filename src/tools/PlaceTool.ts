@@ -1,7 +1,7 @@
 import type * as THREE from 'three';
 import { formatMoney } from '../core/math';
-import { placeService, previewPlacement } from '../sim/CityCommands';
-import { SERVICE_BY_ID } from '../sim/services/ServiceTypes';
+import { type AreaPreview, placeArea, placeService, previewArea, previewPlacement } from '../sim/CityCommands';
+import { SERVICE_BY_ID, sizedType } from '../sim/services/ServiceTypes';
 
 /** Placing one of these highlights the ones already built, so players can see existing coverage. */
 const SAME_KIND: Record<string, string[]> = {
@@ -15,16 +15,20 @@ const SAME_KIND: Record<string, string[]> = {
 const SAME_CODE = 5;
 import { type CursorLabel, type PointerInfo, Tool } from './Tool';
 
-/** Places a service, park or utility building facing the nearest road. */
+/** Places a service, park or utility building facing the nearest road, or drags out the ones that are areas. */
 export class PlaceTool extends Tool {
   readonly id = 'place';
   typeId = 'police_station';
   private flip = false;
   private preview: ReturnType<typeof previewPlacement> | null = null;
+  private area: AreaPreview | null = null;
+  /** Where an area drag started. */
+  private anchor: { x: number; z: number } | null = null;
 
   configure(typeId: string): void {
     this.typeId = typeId;
     this.flip = false;
+    this.anchor = this.area = this.preview = null;
   }
 
   activate(): void {
@@ -51,13 +55,18 @@ export class PlaceTool extends Tool {
     w.terrain.uniforms.uRing.value.w = 0;
     w.buildings.clearHighlights(3);
     w.buildings.clearHighlights(SAME_CODE);
-    this.preview = null;
+    this.anchor = this.area = this.preview = null;
   }
 
   onMove(p: THREE.Vector3 | null, _e: PointerInfo): void {
     const city = this.game.city;
     const w = this.game.world;
     if (!city || !w || !p) return;
+    this.hover = p;
+    if (SERVICE_BY_ID.get(this.typeId)?.area) {
+      this.showArea(p);
+      return;
+    }
     this.preview = previewPlacement(city, this.typeId, p.x, p.z, this.flip);
     w.buildings.clearHighlights(3);
     this.highlightSameKind();
@@ -80,6 +89,11 @@ export class PlaceTool extends Tool {
   onDown(p: THREE.Vector3 | null, e: PointerInfo): void {
     const city = this.game.city;
     if (!city || !p) return;
+    if (SERVICE_BY_ID.get(this.typeId)?.area) {
+      this.anchor = { x: p.x, z: p.z };
+      this.showArea(p);
+      return;
+    }
     const res = placeService(city, this.typeId, p.x, p.z, this.flip);
     if (!res.ok) {
       this.game.audio.play('error');
@@ -94,6 +108,48 @@ export class PlaceTool extends Tool {
     this.onMove(p, e);
   }
 
+  onUp(p: THREE.Vector3 | null): void {
+    const city = this.game.city;
+    const a = this.anchor;
+    const b = p ?? this.hover;
+    this.anchor = null;
+    if (!city || !a || !b) return;
+    const res = placeArea(city, this.typeId, a.x, a.z, b.x, b.z);
+    if (!res.ok) {
+      this.game.audio.play('error');
+      this.game.toastError(res.error ?? 'Cannot place here');
+      return;
+    }
+    this.game.audio.play('build');
+    this.game.flashMoney(-(res.cost ?? 0));
+    for (const n of res.buildings ?? []) this.game.world?.effects.burst(n.cx, n.y, n.cz, Math.max(n.hw, n.hd));
+    this.game.world?.ghost.clearBuilding();
+    this.showArea(b);
+  }
+
+  onCancel(): boolean {
+    if (!this.anchor) return false;
+    this.anchor = null;
+    if (this.hover) this.showArea(this.hover);
+    return true;
+  }
+
+  private showArea(p: { x: number; z: number }): void {
+    const city = this.game.city!;
+    const w = this.game.world!;
+    const a = this.anchor ?? p;
+    const pv = (this.area = previewArea(city, this.typeId, a.x, a.z, p.x, p.z));
+    w.buildings.clearHighlights(3);
+    w.buildings.setHighlight(pv.conflicts.map((b) => b.id), 3);
+    if (pv.lots.length) w.ghost.showBuilding(this.typeId, pv.lots, pv.valid);
+    else w.ghost.clearBuilding();
+    const o = pv.lots[0]?.obb;
+    const radius = o ? sizedType(pv.type, o.hw, o.hd).radius : 0;
+    if (o && radius > 0) w.terrain.uniforms.uRing.value.set(o.cx, o.cz, radius, 1);
+    else w.terrain.uniforms.uRing.value.w = 0;
+    this.game.reapplySelection();
+  }
+
   onKey(code: string): boolean {
     if (this.game.keys.matches('flip', code)) {
       this.flip = !this.flip;
@@ -106,6 +162,17 @@ export class PlaceTool extends Tool {
   label(): CursorLabel | null {
     const st = SERVICE_BY_ID.get(this.typeId);
     if (!st) return null;
+    if (st.area) {
+      const av = this.area;
+      if (!av?.lots.length) return { title: st.name, lines: ['Drag over open land to mark out the area'], error: av?.error };
+      const o = av.lots[0].obb;
+      const sized = sizedType(st, o.hw, o.hd);
+      const size = st.area === 'one' ? `${Math.round(o.hw * 2)} × ${Math.round(o.hd * 2)} m` : `${av.lots.length} × ${st.name}`;
+      const lines = [`${size} · Cost ${formatMoney(av.cost)} · Upkeep ${formatMoney(sized.upkeep * (st.area === 'one' ? 1 : av.lots.length))}/mo`];
+      if (av.conflicts.length) lines.push(`Replaces ${av.conflicts.length} building${av.conflicts.length > 1 ? 's' : ''}`);
+      lines.push(this.anchor ? 'Release to build' : 'Drag to set the size');
+      return { title: st.name, lines, error: av.error, good: av.valid };
+    }
     const pv = this.preview;
     const cost = this.game.city ? this.game.city.research.costOf(st) : st.cost;
     const lines = [`Cost ${formatMoney(cost)} · Upkeep ${formatMoney(st.upkeep)}/mo`];
