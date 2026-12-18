@@ -218,5 +218,6 @@ export function createRelay() {
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   const port = Number(process.env.PORT ?? 8787);
+  await (await import('./accounts.mjs')).restoreAccounts();
   createRelay().listen(port, () => console.log(`Meridian co-op on http://localhost:${port}`));
 }

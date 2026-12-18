@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: meridian-city
+    runtime: docker
+    plan: free
+    healthCheckPath: /
+    envVars:
+      - key: UPSTASH_REDIS_REST_URL
+        sync: false
+      - key: UPSTASH_REDIS_REST_TOKEN
+        sync: false
+      - key: MERIDIAN_PUBLIC_URL
+        value: https://meridian-city.onrender.com

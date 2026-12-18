@@ -57,12 +57,42 @@ function save() {
   const file = dataFile();
   try {
     mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
-    writeFileSync(`${file}.tmp`, JSON.stringify({ users: Object.fromEntries(db.users), sessions: Object.fromEntries(db.sessions) }), { mode: 0o600 });
+    const text = JSON.stringify({ users: Object.fromEntries(db.users), sessions: Object.fromEntries(db.sessions) });
+    writeFileSync(`${file}.tmp`, text, { mode: 0o600 });
     renameSync(`${file}.tmp`, file);
+    pushRemote(text);
   } catch (e) {
     db = null; // forget the unsaved change, so memory and disk agree
     throw e;
   }
+}
+
+// Hosts with a wiped disk (Render's free plan) keep the accounts in Upstash Redis as well:
+// UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN turn that on.
+const REMOTE_KEY = 'meridian:accounts';
+const remote = () => (process.env.UPSTASH_REDIS_REST_URL && process.env.UPSTASH_REDIS_REST_TOKEN ? { url: process.env.UPSTASH_REDIS_REST_URL.replace(/\/$/, ''), auth: { Authorization: `Bearer ${process.env.UPSTASH_REDIS_REST_TOKEN}` } } : null);
+let pushing = Promise.resolve();
+
+function pushRemote(text) {
+  const r = remote();
+  if (!r) return;
+  // One write at a time, in order, so an older save cannot land after a newer one.
+  pushing = pushing.then(() => fetch(`${r.url}/set/${REMOTE_KEY}`, { method: 'POST', headers: r.auth, body: text }).then((res) => { if (!res.ok) console.error('Upstash save failed', res.status); })).catch((e) => console.error('Upstash save failed', e.message));
+}
+
+/** Call once before serving: copies the accounts from Upstash onto the local disk. */
+export async function restoreAccounts() {
+  const r = remote();
+  if (!r) return;
+  const res = await fetch(`${r.url}/get/${REMOTE_KEY}`, { headers: r.auth });
+  if (!res.ok) throw new Error(`Could not read the accounts from Upstash (${res.status})`);
+  const { result } = await res.json();
+  if (!result) return;
+  JSON.parse(result);
+  const file = dataFile();
+  mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+  writeFileSync(file, result, { mode: 0o600 });
+  db = null;
 }
 
 /** Fixed-window counters, in memory: a restart clears them. */
@@ -282,8 +312,8 @@ const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
  */
 export function clientIp(req) {
   const ip = req.socket.remoteAddress ?? '';
-  // Fly.io's proxy is not loopback; it names the real client in this header (it overwrites any sent one).
-  if (process.env.MERIDIAN_TRUST_PROXY === 'fly') return req.headers['fly-client-ip'] || ip;
+  // Render's proxy is not loopback; the address it appended (the last one) is the real client.
+  if (process.env.MERIDIAN_TRUST_PROXY === 'render') return req.headers['x-forwarded-for']?.split(',').pop().trim() || ip;
   if (!process.env.MERIDIAN_TRUST_PROXY || !LOOPBACK.has(ip)) return ip;
   return req.headers['x-forwarded-for']?.split(',').pop().trim() || ip;
 }
