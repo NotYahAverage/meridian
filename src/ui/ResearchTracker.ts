@@ -9,7 +9,7 @@ import { icon } from './icons';
  * research window. The Research rail button gets a dot while a decision waits.
  */
 export class ResearchTracker {
-  readonly el = h('div', { class: 'rs-tracker hidden', 'aria-label': 'Experiments under way' });
+  readonly el = h('div', { class: 'rs-tracker hidden', 'aria-label': 'Research under way' });
   private seen = -1;
   private day = -1;
 
@@ -30,12 +30,12 @@ export class ResearchTracker {
     this.seen = r.version;
     this.day = city!.clock.day;
     this.el.innerHTML = '';
-    this.el.append(h('div', { class: 'rs-tracker-head' }, icon('flask', 13), 'Experiments'));
+    this.el.append(h('div', { class: 'rs-tracker-head' }, icon('flask', 13), 'Researching'));
     for (const c of running) {
       const a = c.active!;
       const color = `#${FIELD_BY_ID.get(a.plan.field)!.color.toString(16).padStart(6, '0')}`;
       const pct = Math.round(a.progress * 100);
-      const left = Math.max(1, Math.ceil(((1 - a.progress) * Math.max(4, a.plan.days)) / Math.max(0.1, r.speedOf(c))));
+      const left = r.daysLeft(c);
       const status = a.pending ? 'Decision needed' : a.status.startsWith('Paused') ? 'Paused' : `${pct}% · about ${left} day${left === 1 ? '' : 's'} left`;
       this.el.append(h('button', {
         class: `rs-track${a.pending ? ' alert' : ''}`,

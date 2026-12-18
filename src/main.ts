@@ -1,6 +1,10 @@
 import { SERVICE_BY_ID } from './sim/services/ServiceTypes';
 import { IDEAS } from './sim/design/Ideas';
 import { citizenOf } from './sim/population/Citizens';
+import '@fontsource/ibm-plex-sans/latin-400.css';
+import '@fontsource/ibm-plex-sans/latin-600.css';
+import '@fontsource/ibm-plex-mono/latin-400.css';
+import '@fontsource/ibm-plex-mono/latin-500.css';
 import './ui/styles.css';
 import './ui/command.css';
 import { Game } from './game/Game';

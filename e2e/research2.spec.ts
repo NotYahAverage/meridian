@@ -35,13 +35,14 @@ test('research: budget, joint work, decisions, knowledge web, retrofits, names a
   // The window: settings, the guide and partners.
   await page.locator('.rail-btn[data-cat="research"]').click();
   await expect(page.locator('.research-modal')).toBeVisible();
+  await page.locator('summary', { hasText: 'Research settings' }).click();
   await expect(page.locator('.rs-controls')).toBeVisible();
-  await expect(page.locator('.rs-guide')).toBeVisible();
+  await expect(page.locator('.rs-now')).toBeVisible();
   const slider = page.locator('.rs-budget');
   await slider.fill('150');
   await slider.dispatchEvent('change');
   expect(await game<number>(page, `return g.city.research.funding;`)).toBe(1.5);
-  await page.locator('.rs-seg-btn', { hasText: 'Take the careful option' }).click();
+  await page.locator('.rs-seg-btn', { hasText: 'Pick the safest' }).click();
   expect(await game<boolean>(page, `return g.city.research.autoDecide;`)).toBe(true);
   await page.locator('.rs-seg-btn', { hasText: 'Wait for me' }).click();
   const plan = page.locator('.rs-plan').first();
@@ -73,7 +74,7 @@ test('research: budget, joint work, decisions, knowledge web, retrofits, names a
   await expect(page.locator('.rail-btn[data-cat="research"].alert')).toHaveCount(1);
   await page.locator('.rs-tracker .rs-track').click();
   await expect(page.locator('.rs-option').first()).toBeVisible();
-  await expect(page.locator('.rs-option').first().locator('.rs-bar')).toHaveCount(4);
+  await expect(page.locator('.rs-option').first().locator('.rs-stats span')).toHaveCount(3);
   await page.locator('.rs-decision').scrollIntoViewIfNeeded();
   await page.waitForTimeout(600);
   await shot(page, 'research2-decision');
@@ -120,7 +121,7 @@ test('research: budget, joint work, decisions, knowledge web, retrofits, names a
     window.__design = made.design.id;`);
 
   // The knowledge web and milestones.
-  await page.locator('.rs-tabs .ci-tab', { hasText: 'Knowledge web' }).click();
+  await page.locator('.rs-tabs .ci-tab', { hasText: 'Research map' }).click();
   await expect(page.locator('.rs-web')).toBeVisible();
   expect(await page.locator('.rs-web .web-node.found').count()).toBeGreaterThanOrEqual(3);
   expect(await page.locator('.rs-web .web-node.open').count()).toBeGreaterThan(0);
@@ -148,7 +149,7 @@ test('research: budget, joint work, decisions, knowledge web, retrofits, names a
   await shot(page, 'research2-buildings');
 
   // The timeline.
-  await page.locator('.rs-tabs .ci-tab', { hasText: 'Experiment log' }).click();
+  await page.locator('.rs-tabs .ci-tab', { hasText: 'History' }).click();
   await expect(page.locator('.rs-tl-item').first()).toBeVisible();
   await expect(page.locator('.rs-tl-item.rs-tl-ms').first()).toBeVisible();
   expect(await page.locator('.rs-tl-item.rs-tl-ms').first().evaluate((e) => getComputedStyle(e).opacity)).toBe('1');

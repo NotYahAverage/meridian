@@ -4,8 +4,8 @@ import { Clock } from '../sim/Clock';
 import { projectEconomy } from '../sim/CitySim';
 import { DAYS_PER_MONTH } from '../sim/constants';
 import type { Decision, DecisionOption, Design, Discovery, Plan } from '../sim/research/Generate';
-import { availablePrinciples, describeEffect } from '../sim/research/Generate';
-import { FIELD_BY_ID, FIELDS, type FieldId, FUNCTION_LABEL, LIVE_FIELDS, PRINCIPLES, PRINCIPLE_BY_ID, RESOURCE_BY_ID, TAG_NAMES } from '../sim/research/Knowledge';
+import { describeEffect } from '../sim/research/Generate';
+import { FIELD_BY_ID, FIELDS, type FieldId, FUNCTION_LABEL, isLiveField, LIVE_FIELDS, PRINCIPLES, PRINCIPLE_BY_ID, type Principle, RESOURCE_BY_ID, TAG_NAMES } from '../sim/research/Knowledge';
 import { POLICIES } from '../sim/policies/Policies';
 import { MASTERY_NAMES, MASTERY_STEPS, MILESTONES, masteryLevel } from '../sim/research/Progress';
 import { AUTO_DECIDE_DAYS, type Center, ITERATE_AFTER_DAYS, REFRESH_DAYS, type RetrofitOffer, UPGRADE_COST } from '../sim/research/Research';
@@ -13,9 +13,9 @@ import { SERVICE_BY_ID, SERVICE_TYPES, type ServiceType } from '../sim/services/
 import { h } from './dom';
 import { icon } from './icons';
 import { GOALS, outcomeOf } from '../sim/research/Generate';
-import { type FunctionKind, MODIFIER_LABEL } from '../sim/research/Knowledge';
+import { COMPONENT_LABEL, type FunctionKind, MODIFIER_LABEL } from '../sim/research/Knowledge';
 
-/** How the "Looking for" choices and the outcome lines name each kind of facility. */
+/** How the "Aim for" choices and the outcome lines name each kind of facility. */
 const GOAL_NAME: Record<FunctionKind, { short: string; a: string; icon: string }> = {
   powerGen: { short: 'Power', a: 'a power station', icon: 'power' },
   storage: { short: 'Storage', a: 'an energy store', icon: 'power' },
@@ -29,25 +29,29 @@ const GOAL_NAME: Record<FunctionKind, { short: string; a: string; icon: string }
   civic: { short: 'Landmark', a: 'a civic landmark', icon: 'landmark' },
 };
 import { Modal } from './Menus';
+import { type Bench, createBench } from './ResearchBench';
 
 type Tab = 'centres' | 'web' | 'discoveries' | 'buildings' | 'history';
 
+const FIELD_ICON: Partial<Record<FieldId, string>> = { energy: 'power', water: 'water', environment: 'tree' };
+const formatShort = (v: number) => (Math.abs(v) >= 1000 ? `$${Math.round(v / 100) / 10}k` : `$${Math.round(v)}`);
+
 const hexCss = (c: number) => `#${c.toString(16).padStart(6, '0')}`;
-const fieldColor = (f: FieldId) => hexCss(FIELD_BY_ID.get(f)!.color);
+const fieldColor = (_f: FieldId) => 'var(--accent)';
 
 function fieldChip(f: FieldId): HTMLElement {
   const def = FIELD_BY_ID.get(f)!;
-  return h('span', { class: 'rs-chip', style: `--c:${hexCss(def.color)}` }, def.name);
+  return h('span', { class: 'rs-chip', style: '' }, def.name);
 }
 
 const OUTCOME_LABEL: Record<string, [string, string]> = {
-  breakthrough: ['Breakthrough', 'good'],
+  breakthrough: ['Big success', 'good'],
   success: ['Success', 'good'],
   partial: ['Partial success', 'warn'],
   unexpected: ['Unexpected discovery', 'info'],
-  failure: ['Failed — insight gained', 'bad'],
+  failure: ['Failed (next try is safer)', 'bad'],
   interrupted: ['Interrupted', 'bad'],
-  abandoned: ['Abandoned', 'warn'],
+  abandoned: ['Stopped', 'warn'],
 };
 
 function outcomeBadge(o: string): HTMLElement {
@@ -81,21 +85,20 @@ function rowsEl(rows: [string, string][]): HTMLElement {
   return h('div', { class: 'rs-grid' }, ...rows.flatMap(([k, v]) => [h('span', null, k), h('b', null, v)]));
 }
 
-/** A labelled bar: `value` 0–1, or a diverging bar around the middle when `centred`. */
-function bar(label: string, value: number, text: string, opts: { centred?: boolean; tone?: 'pos' | 'neg' | 'neutral' } = {}): HTMLElement {
-  const v = Math.max(-1, Math.min(1, value));
-  const tone = opts.tone ?? (opts.centred ? (v > 0 ? 'pos' : v < 0 ? 'neg' : 'neutral') : 'neutral');
-  const fill = opts.centred
-    ? h('i', { class: `rs-bar-fill ${tone}`, style: v >= 0 ? `left:50%;width:${Math.abs(v) * 50}%` : `left:${50 - Math.abs(v) * 50}%;width:${Math.abs(v) * 50}%` })
-    : h('i', { class: `rs-bar-fill ${tone}`, style: `left:0;width:${Math.max(0, v) * 100}%` });
-  return h('div', { class: 'rs-bar' }, h('span', null, label), h('div', { class: `rs-bar-track${opts.centred ? ' centred' : ''}` }, fill), h('b', null, text));
-}
 
 const SVG = 'http://www.w3.org/2000/svg';
 function svg<K extends keyof SVGElementTagNameMap>(tag: K, attrs: Record<string, string | number>, ...children: (SVGElement | string)[]): SVGElementTagNameMap[K] {
   const el = document.createElementNS(SVG, tag);
   for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
   for (const c of children) el.append(c);
+  return el;
+}
+
+/** The status mark inside a research-map node. */
+function mark(cls: string, x: number, y: number): SVGSVGElement {
+  const el = icon(cls.includes('locked') ? 'lock' : cls === 'found' ? 'check' : cls === 'active' ? 'clock' : cls.includes('upgrade') ? 'upgrade' : cls.includes('offered') ? 'play' : 'flask', 16, 'web-mark');
+  el.setAttribute('x', String(x));
+  el.setAttribute('y', String(y));
   return el;
 }
 
@@ -117,9 +120,13 @@ export class ResearchDialog extends Modal {
   private partnerFor = new Map<string, number>();
   private logField: FieldId | 'all' = 'all';
   private logKind: 'all' | 'found' | 'setback' | 'milestone' = 'all';
+  /** Method picked on the research map. */
+  private node = '';
+  /** Fold-outs the player has opened, so a redraw doesn't shut them. */
+  private openFolds = new Set<string>();
 
   constructor(game: Game) {
-    super(game, 'Utility Labs', 'research-modal');
+    super(game, 'Research', 'research-modal');
   }
 
   open(opts: { tab?: Tab; centreId?: number; discoveryId?: string; designId?: string } = {}): void {
@@ -158,17 +165,12 @@ export class ResearchDialog extends Modal {
     const r = city.research;
     this.seen = r.version;
     const tabs: [Tab, string, number][] = [
-      ['centres', 'Labs', r.centers.size],
-      ['web', 'Knowledge web', r.milestones.size],
-      ['discoveries', 'Discoveries', r.discoveries.length],
+      ['centres', 'Experiments', 0],
+      ['web', 'Research map', 0],
+      ['discoveries', 'Results', r.discoveries.length],
       ['buildings', 'Buildings', r.designs.size],
-      ['history', 'Experiment log', r.records.length],
+      ['history', 'History', r.records.length],
     ];
-    // Research is a side branch now: the city's buildings and styles come from the Design Studio.
-    b.append(h('div', { class: 'rs-side' }, icon('utilities', 16),
-      h('span', null, 'Utility labs research the city’s power, water and waste. Buildings and styles are designed in the Design Studio.'),
-      h('button', { class: 'btn small', onclick: () => { this.close(); this.game.ui.studio.open(); } }, icon('brush', 13), 'Design Studio')));
-    if (r.centers.size) b.append(this.controls());
     b.append(
       h('div', { class: 'rs-tabs', role: 'tablist' },
         ...tabs.map(([id, label, n]) => h('button', { class: `ci-tab${this.tab === id ? ' active' : ''}`, role: 'tab', onclick: () => { this.game.play('click'); this.tab = id; this.render(); } }, label, n ? h('span', { class: 'rs-count' }, String(n)) : null)),
@@ -190,7 +192,7 @@ export class ResearchDialog extends Modal {
     const readout = h('b', null);
     const show = () => {
       const speed = 0.4 + 0.6 * r.funding;
-      readout.textContent = `${Math.round(r.funding * 100)}% · work ×${speed.toFixed(2)} · ${formatMoney(r.monthlyCost())}/month now`;
+      readout.textContent = `${Math.round(r.funding * 100)}% · speed ×${speed.toFixed(2)} · ${formatMoney(r.monthlyCost())}/month now`;
     };
     show();
     const slider = h('input', { type: 'range', class: 'rs-budget', min: '50', max: '200', step: '5', value: String(Math.round(r.funding * 100)), 'aria-label': 'Research budget' }) as HTMLInputElement;
@@ -208,15 +210,15 @@ export class ResearchDialog extends Modal {
     const centres = [...r.centers.values()];
     const edu = centres.length ? centres.reduce((a, c) => a + r.education(c), 0) / centres.length : 0;
     return h('div', { class: 'rs-controls' },
-      h('div', { class: 'rs-control' }, h('span', { class: 'rs-label' }, 'Research budget'), slider, readout),
+      h('div', { class: 'rs-control' }, h('span', { class: 'rs-label' }, 'Research budget'), slider, readout, h('span', { class: 'rs-muted' }, 'More money, faster research')),
       h('div', { class: 'rs-control' },
         h('span', { class: 'rs-label' }, `If a decision waits ${AUTO_DECIDE_DAYS} days`),
         h('div', { class: 'rs-seg' },
           seg(false, 'Wait for me', 'The experiment pauses until you decide.'),
-          seg(true, 'Take the careful option', 'Your scientists choose the safest option and carry on.')),
+          seg(true, 'Pick the safest for me', 'Your scientists choose the safest option and carry on.')),
       ),
       h('div', { class: 'rs-control', 'data-tip': 'Education coverage around your centres improves the odds; every university (up to three) adds trained staff: better odds and faster work.' },
-        h('span', { class: 'rs-label' }, 'Staff'),
+        h('span', { class: 'rs-label' }, 'Staff (better odds)'),
         h('b', null, `${u ? `${u} universit${u === 1 ? 'y' : 'ies'}` : 'No university'} · education ${Math.round(edu * 100)}%`),
         u ? null : h('span', { class: 'rs-muted' }, 'A university trains researchers'),
       ),
@@ -234,31 +236,20 @@ export class ResearchDialog extends Modal {
       b.append(
         h('div', { class: 'rs-empty' },
           icon('flask', 30),
-          h('div', { class: 'rs-empty-title' }, 'No utility lab yet'),
-          h('div', null, 'Build a Utility Lab (Services). What surrounds it decides what it studies: beside power plants it studies energy, by the water it studies water and sanitation, in smoggy districts it studies cleaner air and waste. Discoveries can give your city power stations, water works and cleaner ways to run them that no other city has.'),
+          h('div', { class: 'rs-empty-title' }, 'Build a Utility Lab to start'),
+          h('div', null, 'Its surroundings decide what it studies.'),
           h('button', { class: 'btn primary', onclick: () => this.placeCentre() }, icon('build', 14), `Build a Utility Lab (${formatMoney(SERVICE_BY_ID.get('research_center')!.cost)})`),
         ),
       );
       return;
     }
     if (!r.centers.has(this.centreId)) this.centreId = centres[0].id;
-    const guide = this.guide();
-    if (guide) b.append(guide);
-    const briefs = r.briefs();
-    if (briefs.length) {
-      b.append(h('div', { class: 'rs-briefs' },
-        h('div', { class: 'section-title' }, 'City briefs', h('span', { class: 'rs-muted' }, ' · proposals that answer one come with a council grant')),
-        h('div', { class: 'rs-brief-row' }, ...briefs.slice(0, 4).map((br) => h('div', { class: 'rs-brief', style: `--c:${fieldColor(br.field)}` },
-          h('div', { class: 'rs-brief-head' }, h('b', null, br.title), h('span', { class: 'rs-badge warn' }, `${Math.round(br.grant * 100)}% grant`)),
-          h('div', { class: 'rs-brief-text' }, br.text),
-          h('div', { class: 'rs-brief-foot' }, fieldChip(br.field),
-            br.x !== undefined ? h('button', { class: 'rs-link', onclick: () => { this.close(); game.flyTo(br.x!, br.z!, 320); } }, icon('compass', 12), 'Show') : null),
-        ))),
-      ));
-    }
+    const suggested = this.suggestion();
+    const now = this.nowBox(suggested);
+    if (now) b.append(now);
     if (centres.length > 1) {
       b.append(h('div', { class: 'rs-centre-list' }, ...centres.map((c) => {
-        const busy = c.assisting !== undefined ? `Helping ${r.centers.get(c.assisting)?.name ?? ''}` : c.active ? (c.active.pending ? 'Decision needed' : `${Math.round(c.active.progress * 100)}%`) : 'Idle';
+        const busy = c.assisting !== undefined ? `Helping ${r.centers.get(c.assisting)?.name ?? ''}` : c.active ? (c.active.pending ? 'Decision needed' : `${Math.round(c.active.progress * 100)}%`) : 'Free';
         return h('button', { class: `rs-centre-pick${c.id === this.centreId ? ' active' : ''}${c.active?.pending ? ' alert' : ''}`, style: `--c:${fieldColor(c.field)}`, onclick: () => { this.centreId = c.id; this.render(); } },
           h('b', null, c.name), h('span', null, `${FIELD_BY_ID.get(c.field)!.name} · ${busy}`));
       })));
@@ -271,30 +262,24 @@ export class ResearchDialog extends Modal {
     b.append(
       h('div', { class: 'rs-centre' },
         h('div', { class: 'rs-centre-head' },
-          h('div', null,
+          h('div', { class: 'rs-badge-round', style: `--c:${fieldColor(c.field)}` }, icon(FIELD_ICON[c.field] ?? 'flask', 24)),
+          h('div', { class: 'rs-grow' },
             h('div', { class: 'rs-centre-name' }, c.name),
-            h('div', { class: 'rs-centre-sub' }, 'Specializes in ', fieldChip(c.field), ' · also works in ', ...c.secondary.flatMap((f, i) => [fieldChip(f), i < c.secondary.length - 1 ? ' ' : '']))),
+            h('div', { class: 'rs-centre-sub' }, fieldChip(c.field), ...c.secondary.map(fieldChip),
+              h('span', { class: `rs-badge ${op.ok ? 'good' : 'warn'}` }, c.assisting !== undefined ? 'Helping' : op.ok ? `Level ${c.equipment}` : op.reason ?? ''))),
           h('div', { class: 'rs-centre-actions' },
-            bld ? h('button', { class: 'btn small', onclick: () => { this.close(); game.flyTo(bld.cx, bld.cz, 260); } }, icon('compass', 13), 'Show') : null,
+            bld ? h('button', { class: 'btn small', onclick: () => { this.close(); game.flyTo(bld.cx, bld.cz, 260); } }, icon('compass', 13), 'Find') : null,
             c.equipment < 3
-              ? h('button', { class: 'btn small', 'data-tip': 'Better equipment raises success chances, speeds work up, offers more proposals and reaches harder methods.', disabled: city.economy.canAfford(nextCost) ? null : '', onclick: () => this.act(r.upgrade(c.id)) }, icon('upgrade', 13), `Equip to level ${c.equipment + 1} (${formatMoney(nextCost)})`)
-              : h('span', { class: 'rs-muted' }, 'Fully equipped'),
+              ? h('button', { class: 'btn small', 'data-tip': 'Better chances, faster work, more experiments to choose from and harder methods unlocked.', disabled: city.economy.canAfford(nextCost) ? null : '', onclick: () => this.act(r.upgrade(c.id)) }, icon('upgrade', 13), `Upgrade ${formatShort(nextCost)}`)
+              : h('span', { class: 'rs-muted' }, 'Fully upgraded'),
           ),
         ),
-        h('div', { class: 'rs-centre-meta' },
-          h('div', null, h('span', { class: 'rs-label' }, 'Status'), h('b', { class: op.ok ? 'good' : 'warn' }, c.assisting !== undefined ? `Helping ${r.centers.get(c.assisting)?.name ?? 'another centre'}` : op.ok ? 'Operating' : op.reason ?? '')),
-          h('div', null, h('span', { class: 'rs-label' }, 'Equipment'), h('b', null, `Level ${c.equipment} of 3`)),
-          h('div', null, h('span', { class: 'rs-label' }, 'Experiments done'), h('b', null, String(c.completed))),
-          h('div', null, h('span', { class: 'rs-label' }, 'Education nearby'), h('b', null, `${Math.round(r.education(c) * 100)}%`)),
-        ),
-        mastery.length
-          ? h('div', { class: 'rs-mastery' }, h('span', { class: 'rs-label' }, 'Experience'), ...mastery.map(([f, xp]) => this.masteryChip(f, xp)))
-          : null,
-        h('details', { class: 'rs-details' },
-          h('summary', null, 'Why this specialization, and what it can work with'),
+        this.fold('lab', 'About this lab',
+          h('div', { class: 'rs-muted' }, `Experiments finished: ${c.completed} · education nearby: ${Math.round(r.education(c) * 100)}%`),
+          mastery.length ? h('div', { class: 'rs-mastery' }, h('span', { class: 'rs-label' }, 'Experience'), ...mastery.map(([f, xp]) => this.masteryChip(f, xp))) : null,
           h('div', { class: 'rs-two' },
-            h('div', null, h('div', { class: 'section-title' }, 'The site'), ...c.factors.map((f) => h('div', { class: 'rs-factor' }, fieldChip(f.field), h('span', null, f.label)))),
-            h('div', null, h('div', { class: 'section-title' }, 'Substances'), this.substances(c)),
+            h('div', null, h('div', { class: 'section-title' }, 'Why it studies this'), ...c.factors.map((f) => h('div', { class: 'rs-factor' }, fieldChip(f.field), h('span', null, f.label)))),
+            h('div', null, h('div', { class: 'section-title' }, 'Materials it can use'), this.substances(c)),
           ),
         ),
       ),
@@ -304,28 +289,81 @@ export class ResearchDialog extends Modal {
       const lead = r.centers.get(c.assisting);
       if (lead) b.append(h('div', { class: 'hint small' }, `This centre is helping ${lead.name} with “${lead.active?.plan.title ?? 'an experiment'}”. It can start its own work when that finishes.`, ' ', h('button', { class: 'rs-link', onclick: () => { this.centreId = lead.id; this.render(); } }, 'Go to it')));
     }
-    b.append(this.goalPicker(c));
     b.append(h('div', { class: 'rs-section-head' },
-      h('div', { class: 'section-title' }, c.active ? 'Next proposals' : 'Proposals'),
+      h('div', { class: 'section-title' }, c.active ? 'Up next' : 'Pick one'),
       h('button', {
         class: 'btn small',
         disabled: city.clock.day - c.lastRefresh < REFRESH_DAYS ? '' : null,
-        'data-tip': `Your scientists can draft fresh proposals every ${REFRESH_DAYS} days.`,
+        'data-tip': `Swaps these for new ones. Possible every ${REFRESH_DAYS} days.`,
         onclick: () => { if (r.refresh(c, true)) this.render(); },
-      }, icon('dice', 13), city.clock.day - c.lastRefresh < REFRESH_DAYS ? `New proposals in ${REFRESH_DAYS - (city.clock.day - c.lastRefresh)} days` : 'Ask for new proposals')));
-    if (!c.offers.length) b.append(h('div', { class: 'hint small' }, op.ok ? 'No proposals right now. Ask again later, discover more, or build a centre somewhere else.' : 'Proposals arrive once the centre is open and has spare power.'));
+      }, icon('dice', 13), city.clock.day - c.lastRefresh < REFRESH_DAYS ? `New choices in ${REFRESH_DAYS - (city.clock.day - c.lastRefresh)} days` : 'Swap choices')));
+    b.append(this.goalPicker(c));
+    if (!c.offers.length) b.append(h('div', { class: 'hint small' }, op.ok ? 'No experiments right now. Try again later, finish more research, or build a lab somewhere else.' : 'Experiments appear once the lab is open and has spare power.'));
     const matches = (p: Plan) => !!c.goal && outcomeOf(p).build === c.goal;
     if (c.goal && c.offers.length && !c.offers.some(matches)) {
       const tier2 = PRINCIPLES.some((p) => p.build === c.goal && p.tier > c.equipment);
       b.append(h('div', { class: 'hint small rs-goal-miss' }, icon('info', 13),
-        `Nothing here can become ${GOAL_NAME[c.goal].a} yet. `,
-        tier2 ? 'Better equipment opens more methods; ' : '',
-        'the substances within reach may not suit it. Try another lab, or ask again later.'));
+        `None of these can give you ${GOAL_NAME[c.goal].a} yet. `,
+        tier2 ? 'Upgrading the lab unlocks more. ' : '',
+        'You can also try another lab or wait for new choices.'));
     }
     const grid = h('div', { class: 'rs-plans' });
     // What was asked for comes first.
-    for (const p of [...c.offers].sort((x, y) => Number(matches(y)) - Number(matches(x)))) grid.append(this.planCard(c, p, matches(p)));
+    for (const p of [...c.offers].sort((x, y) => Number(matches(y)) - Number(matches(x)))) grid.append(this.planCard(c, p, matches(p), suggested?.plan.id === p.id));
     b.append(grid);
+    const briefs = r.briefs().slice(0, 4);
+    if (briefs.length) {
+      b.append(this.fold('briefs', `City problems research can help with (${briefs.length})`,
+        h('div', { class: 'rs-muted' }, 'The council pays part of the start cost of an experiment that tackles one.'),
+        h('div', { class: 'rs-brief-row' }, ...briefs.map((br) => h('div', { class: 'rs-brief', style: `--c:${fieldColor(br.field)}` },
+          h('div', { class: 'rs-brief-head' }, h('b', null, br.title), h('span', { class: 'rs-badge warn' }, `council pays ${Math.round(br.grant * 100)}%`)),
+          h('div', { class: 'rs-brief-text' }, br.text),
+          h('div', { class: 'rs-brief-foot' }, fieldChip(br.field),
+            br.x !== undefined ? h('button', { class: 'rs-link', onclick: () => { this.close(); game.flyTo(br.x!, br.z!, 320); } }, icon('compass', 12), 'Find on map') : null),
+        ))),
+      ));
+    }
+    b.append(this.fold('settings', 'Research settings: budget, decisions, staff', this.controls()));
+  }
+
+  private fold(key: string, summary: string, ...children: (Node | null)[]): HTMLElement {
+    const el = h('details', { class: 'rs-details' }, h('summary', null, summary), ...children) as HTMLDetailsElement;
+    el.open = this.openFolds.has(key);
+    el.addEventListener('toggle', () => (el.open ? this.openFolds.add(key) : this.openFolds.delete(key)));
+    return el;
+  }
+
+  /** The best experiment to start now: one that solves a city problem, else the safest. */
+  private suggestion(): { centre: Center; plan: Plan } | null {
+    const r = this.game.city!.research;
+    let best: { centre: Center; plan: Plan } | null = null, top = -1;
+    for (const c of r.centers.values()) {
+      if (c.active) continue;
+      for (const p of c.offers) {
+        if (r.requirements(c, p).some((q) => !q.ok)) continue;
+        const score = (p.brief ? 2 : 0) + (c.goal && outcomeOf(p).build === c.goal ? 4 : 0) + r.oddsFor(c, p).chance;
+        if (score > top) { top = score; best = { centre: c, plan: p }; }
+      }
+    }
+    return best;
+  }
+
+  /** What to do next, when the lab below doesn't already show it. */
+  private nowBox(suggested: { centre: Center; plan: Plan } | null): HTMLElement | null {
+    const r = this.game.city!.research;
+    const centres = [...r.centers.values()];
+    const go = (c: Center, selector: string, label: string) =>
+      h('button', { class: 'btn primary', onclick: () => { this.centreId = c.id; this.render(); this.body.querySelector(selector)?.scrollIntoView({ block: 'center' }); } }, label);
+    const box = (cls: string, ic: string, title: string, text: string, btn: HTMLElement | null) =>
+      h('div', { class: `rs-now ${cls}` }, h('span', { class: 'rs-badge-round' }, icon(ic, 24)), h('div', { class: 'rs-grow' }, h('b', null, title), h('span', null, text)), btn);
+    const waiting = centres.find((c) => c.active?.pending);
+    if (waiting) return waiting.id === this.centreId ? null : box('alert', 'flag', 'Decision needed', waiting.name, go(waiting, '.rs-decision', 'Decide'));
+    const busy = centres.find((c) => c.active);
+    if (busy) return busy.id === this.centreId ? null : box('', 'clock', `Researching: ${PRINCIPLE_BY_ID.get(busy.active!.plan.principle)!.name}`, `${r.daysLeft(busy)} days left`, go(busy, '.rs-active', 'View'));
+    if (suggested) return box('', 'flask', 'Nothing researching', `Try ${PRINCIPLE_BY_ID.get(suggested.plan.principle)!.name.toLowerCase()}`, go(suggested.centre, '.rs-plan.suggested', 'Show me'));
+    const c = r.centers.get(this.centreId)!;
+    const blocked = c.offers[0] ? r.requirements(c, c.offers[0]).find((q) => !q.ok)?.label : r.operational(c).reason;
+    return box('alert', 'warning', 'Can’t start yet', blocked ?? 'Your lab is preparing ideas.', null);
   }
 
   /** "Looking for": steer a lab toward one kind of building. */
@@ -338,7 +376,7 @@ export class ResearchDialog extends Modal {
         onclick: () => { r.setGoal(c.id, goal); this.render(); },
       }, icon(ic, 13), label);
     return h('div', { class: 'rs-goals' },
-      h('span', { class: 'rs-label' }, 'Looking for'),
+      h('span', { class: 'rs-label' }, 'Show'),
       h('div', { class: 'rs-goal-row' }, btn(undefined, 'Anything', 'flask'), ...GOALS.map((g) => btn(g, GOAL_NAME[g].short, GOAL_NAME[g].icon))),
     );
   }
@@ -346,31 +384,10 @@ export class ResearchDialog extends Modal {
   private masteryChip(f: FieldId, xp: number): HTMLElement {
     const level = masteryLevel(xp);
     const next = MASTERY_STEPS[level + 1];
-    const tip = `${MASTERY_NAMES[level]} in ${FIELD_BY_ID.get(f)!.name}: +${level * 3}% success and better results.${next !== undefined ? ` ${Math.ceil((next - xp) * 2) / 2} more experience to ${MASTERY_NAMES[level + 1]}.` : ''}`;
+    const tip = `${MASTERY_NAMES[level]} in ${FIELD_BY_ID.get(f)!.name}: +${level * 3}% chance of success and better results.${next !== undefined ? ` ${Math.ceil((next - xp) * 2) / 2} more experience to ${MASTERY_NAMES[level + 1]}.` : ''}`;
     return h('span', { class: 'rs-mchip', style: `--c:${fieldColor(f)}`, 'data-tip': tip },
       FIELD_BY_ID.get(f)!.name.split(' ')[0], ' ',
       h('span', { class: 'rs-dots' }, ...[1, 2, 3].map((k) => h('i', { class: k <= level ? 'on' : '' }))),
-    );
-  }
-
-  /** Walks a first-time player through their first experiment. */
-  private guide(): HTMLElement | null {
-    const r = this.game.city!.research;
-    if (r.guideDone) return null;
-    const anyActive = [...r.centers.values()].find((c) => c.active);
-    const steps = [
-      { title: 'Pick a proposal', text: 'Each card below is an experiment your scientists could run: what it costs, how long it takes, its chance of success and what it could lead to. Proposals marked “Pilot facility” can become a building only your city has.', done: !!anyActive || r.records.length > 0 },
-      { title: 'Let it run', text: 'Unpause the game. The experiment advances day by day; the bar shows how far along it is.', done: !!anyActive?.active?.pending || r.records.length > 0 || (anyActive?.active?.choices.length ?? 0) > 0 },
-      { title: 'Make the calls', text: 'Every so often the team asks you to decide: the approach, where to test a pilot, how to handle a setback. Each option shows how it moves the odds, the result, the cost and the time.', done: r.records.length > 0 },
-      { title: 'See what you found', text: 'Discoveries land in the archive and on the Knowledge web, where you can also see what they open next. New buildings appear under Buildings, ready to build.', done: r.discoveries.length > 0 },
-    ];
-    const at = steps.findIndex((s) => !s.done);
-    return h('div', { class: 'rs-guide' },
-      h('div', { class: 'rs-guide-head' }, icon('flask', 15), h('b', null, 'Your first experiment'), h('button', { class: 'rs-link', onclick: () => { r.dismissGuide(); this.render(); } }, at < 0 ? 'Done' : 'Hide guide')),
-      h('ol', { class: 'rs-guide-steps' }, ...steps.map((s, i) => h('li', { class: s.done ? 'done' : i === at ? 'now' : '' },
-        h('span', { class: 'rs-guide-n' }, s.done ? icon('check', 11) : String(i + 1)),
-        h('div', null, h('b', null, s.title), i === at ? h('div', { class: 'rs-muted' }, s.text) : null),
-      ))),
     );
   }
 
@@ -390,48 +407,50 @@ export class ResearchDialog extends Modal {
     const p = a.plan;
     const odds = r.oddsFor(c, p);
     const partner = a.partnerId !== undefined ? r.centers.get(a.partnerId) : undefined;
-    const speed = r.speedOf(c);
-    const el = h('div', { class: 'rs-active' },
+    const reach = r.resourcesFor(c).get(p.resource);
+    const bench = createBench({
+      inputs: [
+        { name: RESOURCE_BY_ID.get(p.resource)!.name, sub: reach?.ok === false ? 'Not reachable' : 'Nearby', ok: reach?.ok !== false },
+        { name: PRINCIPLE_BY_ID.get(p.principle)!.name, sub: 'Method', ok: true },
+        { name: 'Spare power', sub: `+${(1 + p.power).toFixed(1)} MW`, ok: true },
+      ],
+      progress: a.progress, chance: odds.chance, daysLeft: r.daysLeft(c), paused: !!a.pending, output: p.title,
+    });
+    const el = h('div', { class: 'rs-active', style: `--c:${fieldColor(p.field)}` },
       h('div', { class: 'rs-active-head' },
         h('div', null,
+          h('span', { class: 'rs-label' }, 'Researching now'),
           h('div', { class: 'rs-plan-title' }, p.title),
-          h('div', { class: 'rs-plan-sub' }, fieldChip(p.field), ` · started ${dateOf(a.started)} · ${formatMoney(a.spent)} committed, ${formatMoney(Math.round(p.monthly * r.funding))}/month`),
+          h('div', { class: 'rs-plan-sub' }, fieldChip(p.field), ` ${formatShort(a.spent)} spent · ${formatShort(Math.round(p.monthly * r.funding))}/mo`),
           partner ? h('div', { class: 'rs-plan-sub' }, icon('people', 12), `Joint work with ${partner.name}`) : null,
         ),
-        h('button', { class: 'btn small danger', 'data-tip': 'Stop the experiment. Nothing is refunded, but what was learned makes the next attempt at this method safer.', onclick: async () => {
-          if (await this.game.ui.confirm('Abandon experiment', `Stop “${p.title}”? Money already committed is not refunded.`, 'Abandon')) { r.abandon(c.id); this.render(); }
-        } }, 'Abandon'),
+        h('button', { class: 'btn small danger', 'data-tip': 'No refund. The next try at this method will be safer.', onclick: async () => {
+          if (await this.game.ui.confirm('Stop research?', `Stop “${p.title}”? Money already spent is not refunded.`, 'Stop research')) { r.abandon(c.id); this.render(); }
+        } }, 'Stop research'),
       ),
-      h('div', { class: 'rs-progress' }, h('div', { class: 'meter' }, h('div', { class: 'meter-fill', style: `width:${Math.round(a.progress * 100)}%;background:var(--accent)` })), h('b', null, `${Math.round(a.progress * 100)}%`)),
-      h('div', { class: 'rs-muted' },
-        a.pending ? (r.autoDecide ? `Waiting for your decision (the team decides after ${AUTO_DECIDE_DAYS} days)` : 'Waiting for your decision') : `${a.status} · work speed ×${speed.toFixed(2)}`,
-        ` · estimated success ${pctRange(odds.chance)}`),
+      bench.el as unknown as HTMLElement,
+      h('div', { class: 'rs-muted' }, a.pending ? 'Your call' : a.status === 'Running' ? `${r.daysLeft(c)} days left` : a.status, ` · ${Math.round(odds.chance * 100)}% chance`),
       a.choices.length ? h('div', { class: 'rs-muted' }, 'Decisions so far: ', a.choices.map((ch) => ch.label).join(' → ')) : null,
     );
-    if (a.pending) el.append(this.decisionBlock(c, a.pending));
+    if (a.pending) el.append(this.decisionBlock(c, a.pending, bench));
     return el;
   }
 
   /** A pending decision: each option with what it does to the odds, the result, the cost and the time. */
-  private decisionBlock(c: Center, d: Decision): HTMLElement {
+  private decisionBlock(c: Center, d: Decision, bench: Bench): HTMLElement {
     const city = this.game.city!;
     const r = city.research;
     const p = c.active!.plan;
     const now = r.oddsFor(c, p).chance;
-    const maxQ = Math.max(0.15, ...d.options.map((o) => Math.abs(o.quality)));
-    const maxCost = Math.max(1, ...d.options.map((o) => o.cost));
-    const maxDays = Math.max(3, ...d.options.map((o) => Math.abs(o.days)));
     const card = (o: DecisionOption) => {
       const after = r.oddsFor(c, p, [{ stage: d.stage, option: o }]).chance;
       const afford = o.cost <= 0 || city.economy.canAfford(o.cost);
-      return h('button', { class: 'rs-option', disabled: afford ? null : '', onclick: () => this.act(r.decide(c.id, o.id)) },
+      return h('button', { class: 'rs-option', 'data-tip': o.detail, disabled: afford ? null : '', onmouseenter: () => bench.preview(after, r.daysLeft(c) + o.days), onmouseleave: () => bench.preview(null), onfocus: () => bench.preview(after, r.daysLeft(c) + o.days), onblur: () => bench.preview(null), onclick: () => this.act(r.decide(c.id, o.id)) },
         h('b', null, o.label),
-        h('span', null, o.detail),
-        h('div', { class: 'rs-bars' },
-          bar('Success', after, `${Math.round(after * 100)}%${Math.round((after - now) * 100) ? ` (${after > now ? '+' : '−'}${Math.abs(Math.round((after - now) * 100))})` : ''}`, { tone: after >= now ? 'pos' : 'neg' }),
-          bar('Result', o.quality / maxQ, o.quality > 0 ? 'better' : o.quality < 0 ? 'weaker' : 'no change', { centred: true }),
-          bar('Cost', o.cost / maxCost, o.cost ? formatMoney(o.cost) : 'free', { tone: o.cost ? 'neg' : 'neutral' }),
-          bar('Time', o.days / maxDays, o.days ? `${o.days > 0 ? '+' : '−'}${Math.abs(o.days)} days` : 'no change', { centred: true, tone: o.days > 0 ? 'neg' : o.days < 0 ? 'pos' : 'neutral' }),
+        h('div', { class: 'rs-stats' },
+          h('span', { class: after >= now ? 'pos' : 'neg', 'data-tip': 'Chance of success' }, `${Math.round(after * 100)}%`, Math.round((after - now) * 100) ? h('small', null, `${after > now ? '+' : '−'}${Math.abs(Math.round((after - now) * 100))}`) : null),
+          h('span', { 'data-tip': 'Extra cost' }, o.cost ? formatMoney(o.cost) : 'Free'),
+          h('span', { 'data-tip': 'Time change' }, o.days ? `${o.days > 0 ? '+' : '−'}${Math.abs(o.days)} d` : '0 d'),
         ),
         o.anomaly ? h('span', { class: 'rs-option-meta' }, `May lead into ${FIELD_BY_ID.get(o.anomaly)!.name.toLowerCase()}`) : null,
         o.publish ? h('span', { class: 'rs-option-meta' }, 'Ends the experiment now') : null,
@@ -439,8 +458,8 @@ export class ResearchDialog extends Modal {
     };
     const sites = d.options.filter((o) => o.site);
     return h('div', { class: 'rs-decision' },
-      h('div', { class: 'rs-decision-title' }, icon('flag', 14), d.title),
-      h('div', { class: 'rs-decision-prompt' }, d.prompt),
+      h('div', { class: 'rs-decision-title', 'data-tip': d.prompt }, icon('flag', 14), d.title),
+      
       h('div', { class: 'rs-options' }, ...d.options.map(card)),
       sites.length
         ? h('div', { class: 'rs-sites' }, h('span', { class: 'rs-muted' }, 'See the sites:'), ...sites.map((o) => h('button', { class: 'rs-link', onclick: () => { this.close(); this.game.flyTo(o.site!.x, o.site!.z, 300); } }, icon('compass', 12), o.label)))
@@ -448,20 +467,20 @@ export class ResearchDialog extends Modal {
     );
   }
 
-  private planCard(c: Center, p: Plan, wanted = false): HTMLElement {
+  private planCard(c: Center, p: Plan, wanted = false, suggested = false): HTMLElement {
     const city = this.game.city!;
     const r = city.research;
     const reqs = r.requirements(c, p);
-    const ready = reqs.every((q) => q.ok);
+    const unmet = reqs.filter((q) => !q.ok);
     const partners = r.partnersFor(c);
     let partnerId = this.partnerFor.get(p.id);
     if (partnerId !== undefined && !partners.some((x) => x.id === partnerId)) partnerId = undefined;
     const fresh = r.oddsFor(c, p, [], partnerId);
     const principle = PRINCIPLE_BY_ID.get(p.principle)!;
-    const badge = p.kind === 'synthesis' ? h('span', { class: 'rs-badge info' }, 'Synthesis') : p.kind === 'followup' ? h('span', { class: 'rs-badge warn' }, 'Follow-up') : p.kind === 'iteration' ? h('span', { class: 'rs-badge good' }, 'Next version') : null;
+    const badge = p.kind === 'synthesis' ? 'Combo' : p.kind === 'followup' ? 'Follow-up' : p.kind === 'iteration' ? 'Upgrade' : null;
     let partnerEl: HTMLElement | null = null;
     if (partners.length) {
-      const sel = h('select', { class: 'rs-partner', 'aria-label': 'Work with another centre' },
+      const sel = h('select', { class: 'rs-partner', 'aria-label': 'Work with another lab' },
         h('option', { value: '' }, 'Work alone'),
         ...partners.map((x) => h('option', { value: String(x.id), selected: x.id === partnerId ? '' : null }, `Jointly with ${x.name}`)),
       ) as HTMLSelectElement;
@@ -471,34 +490,39 @@ export class ResearchDialog extends Modal {
         sel.blur();
         this.render();
       });
-      partnerEl = h('label', { class: 'rs-partner-row', 'data-tip': 'An idle centre can join in: +8% success, better results and 30% faster work. It can’t run its own experiment meanwhile, and both centres gain experience.' }, icon('people', 13), sel);
+      partnerEl = h('label', { class: 'rs-partner-row', 'data-tip': 'A free lab can help: +8% chance, better results, 30% faster. It can’t run its own experiment meanwhile.' }, icon('people', 13), sel);
     }
     const out = outcomeOf(p);
-    const outcome = out.build
-      ? h('div', { class: `rs-outcome${wanted ? ' wanted' : ''}` }, icon(GOAL_NAME[out.build]?.icon ?? 'build', 14),
-        h('span', null, 'Could become ', h('b', null, GOAL_NAME[out.build]?.a ?? FUNCTION_LABEL[out.build])),
-        h('span', { class: `rs-badge ${out.shore ? 'warn' : 'good'}` }, out.shore ? 'Shoreline only' : 'Anywhere'))
-      : out.mod ? h('div', { class: 'rs-outcome' }, icon('policy', 14), h('span', null, 'Could improve ', h('b', null, MODIFIER_LABEL[out.mod]), ' city-wide')) : null;
-    return h('div', { class: `rs-plan${p.kind !== 'study' ? ` ${p.kind}` : ''}${p.brief ? ' brief' : ''}${wanted ? ' wanted' : ''}` },
-      h('div', { class: 'rs-plan-top' }, fieldChip(p.field), badge, p.brief ? h('span', { class: 'rs-badge warn', 'data-tip': p.brief.text }, `City brief: ${p.brief.title}`) : null),
-      outcome,
-      h('div', { class: 'rs-plan-title' }, p.title),
-      h('div', { class: 'rs-plan-sum' }, p.summary),
-      rowsEl([
-        ['Method', principle.name],
-        ['Substance', RESOURCE_BY_ID.get(p.resource)!.name],
-        ['To start', p.grant ? `${formatMoney(p.cost)} (council pays ${formatMoney(p.grant)})` : formatMoney(p.cost)],
-        ['Running cost', `${formatMoney(Math.round(p.monthly * r.funding))}/month`],
-        ['Duration', `about ${r.estimateDays(c, p, partnerId)} days`],
-        ['Power', `${(1 + p.power).toFixed(1)} MW spare`],
-        ['Success', pctRange(fresh.chance)],
-      ]),
-      h('div', { class: 'rs-factors' }, ...fresh.factors.map(([k, v]) => h('span', { class: v >= 0 ? 'pos' : 'neg' }, `${k} ${v >= 0 ? '+' : '−'}${Math.round(Math.abs(v) * 100)}`))),
-      h('div', { class: 'rs-list' }, h('div', { class: 'rs-label' }, 'Could lead to'), ...p.prospects.map((t) => h('div', null, t))),
-      h('div', { class: 'rs-list clues' }, h('div', { class: 'rs-label' }, 'Clues'), ...p.clues.map((t) => h('div', null, t))),
-      h('div', { class: 'rs-reqs' }, ...reqs.map((q) => h('div', { class: q.ok ? 'ok' : 'no' }, icon(q.ok ? 'check' : 'close', 12), q.label))),
+    const gives = out.build ? `New ${FUNCTION_LABEL[out.build]}`
+      : out.mod ? `Better ${MODIFIER_LABEL[out.mod]}`
+      : principle.comp ? `New ${COMPONENT_LABEL[principle.comp]}` : 'New knowledge';
+    const line = (q: { label: string; ok: boolean }) => h('div', { class: q.ok ? 'ok' : 'no' }, icon(q.ok ? 'check' : 'lock', 12), q.label);
+    const tile = (ic: string, big: string, small: string) => h('div', { class: 'rs-tile' }, icon(ic, 16), h('b', null, big), h('span', null, small));
+    const chance = Math.round(fresh.chance * 100);
+    return h('div', { class: `rs-plan${wanted ? ' wanted' : ''}${suggested ? ' suggested' : ''}${unmet.length ? ' blocked' : ''}`, style: `--c:${fieldColor(p.field)}` },
+      h('div', { class: 'rs-plan-head' },
+        h('span', { class: 'rs-badge-round' }, icon(out.build ? GOAL_NAME[out.build].icon : 'upgrade', 26)),
+        h('div', { class: 'rs-grow' }, h('b', null, gives), h('span', null, principle.name)),
+      ),
+      h('div', { class: 'rs-plan-top' }, suggested ? h('span', { class: 'rs-tag star' }, '★ Suggested') : null,
+        p.brief ? h('span', { class: 'rs-tag', 'data-tip': p.brief.text }, p.brief.title) : null,
+        badge ? h('span', { class: 'rs-tag' }, badge) : null,
+        out.shore ? h('span', { class: 'rs-tag' }, 'Shoreline') : null),
+      h('div', { class: 'rs-tiles' },
+        tile('money', formatShort(p.cost), `+${formatShort(Math.round(p.monthly * r.funding))}/mo`),
+        tile('clock', String(r.estimateDays(c, p, partnerId)), 'days'),
+        h('div', { class: 'rs-tile', 'data-tip': `Chance of success: ${pctRange(fresh.chance)}` }, h('span', { class: 'rs-dial', style: `--p:${chance}%` }, `${chance}%`), h('span', null, 'chance')),
+      ),
+      unmet.length ? h('div', { class: 'rs-reqs' }, ...unmet.map(line)) : null,
       partnerEl,
-      h('button', { class: 'btn primary', disabled: ready ? null : '', onclick: () => { this.partnerFor.delete(p.id); this.act(r.start(c.id, p.id, partnerId)); } }, icon('play', 13), `Begin (${formatMoney(p.cost)})`),
+      h('button', { class: 'btn primary rs-start', disabled: unmet.length ? '' : null, onclick: () => { this.partnerFor.delete(p.id); this.act(r.start(c.id, p.id, partnerId)); } }, icon(unmet.length ? 'lock' : 'play', 14), 'Start research'),
+      this.fold(`plan:${p.id}`, 'More info',
+        h('div', { class: 'rs-plan-sum' }, p.summary),
+        h('div', { class: 'rs-list' }, h('div', { class: 'rs-label' }, 'Possible results'), ...p.prospects.map((t) => h('div', null, t))),
+        h('div', { class: 'rs-list clues' }, ...p.clues.map((t) => h('div', null, t))),
+        h('div', { class: 'rs-factors' }, ...fresh.factors.map(([k, v]) => h('span', { class: v >= 0 ? 'pos' : 'neg' }, `${k} ${v >= 0 ? '+' : '−'}${Math.round(Math.abs(v) * 100)}`))),
+        rowsEl([['Material', RESOURCE_BY_ID.get(p.resource)!.name], ['Power needed', `${(1 + p.power).toFixed(1)} MW`], ...(p.grant ? [['Council pays', formatMoney(p.grant)] as [string, string]] : [])]),
+      ),
     );
   }
 
@@ -523,17 +547,17 @@ export class ResearchDialog extends Modal {
   private renderWeb(b: HTMLElement): void {
     const r = this.game.city!.research;
     const sum = r.summary();
-    // The web itself.
-    b.append(h('div', { class: 'section-title' }, 'Knowledge web', h('span', { class: 'rs-muted' }, ' · what your scientists know, what it led to, and what lies just beyond')));
     b.append(h('div', { class: 'rs-web-legend' },
-      h('span', null, h('i', { class: 'lg found' }), 'Discovery (click to open)'),
-      h('span', null, h('i', { class: 'lg open' }), 'Open line of research'),
-      h('span', null, h('i', { class: 'lg hint' }), 'Glimpsed: needs more knowledge'),
-      h('span', null, h('i', { class: 'lg edge' }), 'Built on / opened'),
+      h('span', null, h('i', { class: 'lg found' }), 'Done'),
+      h('span', null, h('i', { class: 'lg active' }), 'Researching now'),
+      h('span', null, h('i', { class: 'lg open' }), 'Unlocked'),
+      h('span', null, h('i', { class: 'lg hint' }), 'Locked'),
     ));
-    b.append(h('div', { class: 'rs-web-wrap' }, this.web()));
+    const detail = h('div', { class: 'rs-node-detail' });
+    const map = this.web(detail);
+    b.append(detail, h('div', { class: 'rs-web-wrap' }, map));
     // Milestones: reached and under way first; untouched ones fold away.
-    b.append(h('div', { class: 'section-title' }, 'Milestones', h('span', { class: 'rs-muted' }, ` · ${r.milestones.size} of ${MILESTONES.length} reached`)));
+    b.append(h('div', { class: 'section-title' }, 'Goals', h('span', { class: 'rs-muted' }, ` · ${r.milestones.size} of ${MILESTONES.length}`)));
     const frac = (m: (typeof MILESTONES)[number]) => {
       const [have, need] = m.progress(sum);
       return Math.min(1, have / need);
@@ -543,8 +567,7 @@ export class ResearchDialog extends Modal {
       const [have, need] = m.progress(sum);
       const done = r.milestones.has(m.id);
       return h('div', { class: `rs-milestone${done ? ' done' : ''}`, style: m.field ? `--c:${fieldColor(m.field)}` : '' },
-        h('div', { class: 'rs-milestone-head' }, done ? icon('milestone', 14) : icon('flag', 14), h('b', null, m.title)),
-        h('div', { class: 'rs-muted' }, m.goal),
+        h('div', { class: 'rs-milestone-head', 'data-tip': m.goal }, done ? icon('milestone', 14) : icon('flag', 14), h('b', null, m.title)),
         h('div', { class: 'meter' }, h('div', { class: 'meter-fill', style: `width:${Math.round((Math.min(have, need) / need) * 100)}%` })),
         h('div', { class: 'rs-milestone-foot' }, h('span', null, done ? `Reached ${dateOf(r.milestoneDays.get(m.id) ?? 0)}` : `${Math.min(have, need)} of ${need}`), h('span', { class: 'rs-reward' }, m.reward)),
       );
@@ -553,15 +576,15 @@ export class ResearchDialog extends Modal {
     const rest = ms.filter((m) => !shown.includes(m));
     b.append(h('div', { class: 'rs-milestones' }, ...(shown.length ? shown : rest.slice(0, 4)).map(card)));
     const folded = shown.length ? rest : rest.slice(4);
-    if (folded.length) b.append(h('details', { class: 'rs-details' }, h('summary', null, `${folded.length} more milestones`), h('div', { class: 'rs-milestones' }, ...folded.map(card))));
+    if (folded.length) b.append(h('details', { class: 'rs-details' }, h('summary', null, `${folded.length} more`), h('div', { class: 'rs-milestones' }, ...folded.map(card))));
     // Mastery by centre.
     const centres = [...r.centers.values()];
     // The utility fields, and any other a centre gained experience in before research narrowed.
     const shownFields = FIELDS.filter((f) => LIVE_FIELDS.includes(f.id) || centres.some((c) => (c.mastery?.[f.id] ?? 0) > 0));
     if (centres.length) {
-      b.append(h('div', { class: 'section-title' }, 'Experience by centre'));
+      b.append(h('div', { class: 'section-title' }, 'Lab experience'));
       b.append(h('div', { class: 'rs-mtable' },
-        h('div', { class: 'rs-mrow head' }, h('span', null, ''), ...shownFields.map((f) => h('span', { style: `color:${fieldColor(f.id)}`, 'data-tip': f.name }, f.name.split(' ')[0]))),
+        h('div', { class: 'rs-mrow head' }, h('span', null, ''), ...shownFields.map((f) => h('span', { 'data-tip': f.name }, f.name.split(' ')[0]))),
         ...centres.map((c) => h('div', { class: 'rs-mrow' }, h('span', null, c.name),
           ...shownFields.map((f) => {
             const l = r.masteryOf(c, f.id);
@@ -571,82 +594,117 @@ export class ResearchDialog extends Modal {
     }
   }
 
-  private web(): SVGSVGElement {
-    const city = this.game.city!;
-    const r = city.research;
-    const civ = r.civ();
-    const colW = 156, nodeW = 140, nodeH = 44, rowH = 60, top = 40;
+  /** Where a method stands for this city, in words. */
+  private stateOf(p: Principle): { cls: string; label: string; why: string } {
+    const r = this.game.city!.research;
+    const centres = [...r.centers.values()];
+    if (centres.some((c) => c.active?.plan.principle === p.id)) return { cls: 'active', label: 'Researching now', why: 'A lab is working on this.' };
+    if (r.discoveries.some((d) => d.principle === p.id)) return { cls: 'found', label: '✓ Done', why: 'You have results from this.' };
+    const tags = r.civ().tags;
+    const missing = (p.needs ?? []).filter((t) => !tags.has(t));
+    if (missing.length) return { cls: 'hint locked', label: `Locked: needs ${missing.map((t) => TAG_NAMES[t] ?? t).join(', ')}`, why: 'Locked. Finish the research listed below first.' };
+    const offering = centres.filter((c) => c.offers.some((o) => o.principle === p.id));
+    if (offering.length && offering.every((c) => c.active || c.assisting !== undefined)) return { cls: 'open', label: 'Waiting: lab is busy', why: 'A lab can start this when its current experiment finishes.' };
+    if (offering.length) return { cls: 'open offered', label: 'Ready to start', why: 'A lab is offering this experiment now.' };
+    if (!centres.length) return { cls: 'open', label: 'Needs a Utility Lab', why: 'Build a Utility Lab to research this.' };
+    if (centres.every((c) => c.equipment < p.tier)) return { cls: 'open upgrade', label: `Needs lab level ${p.tier}`, why: `Upgrade a lab to level ${p.tier}.` };
+    return { cls: 'open', label: 'Unlocked', why: 'No lab is offering it right now. It needs a lab that works in this field and has a suitable material: show different experiments, or try another lab.' };
+  }
+
+  /** Methods that teach a piece of knowledge (the prerequisites for others). */
+  private teachers(tag: string): Principle[] {
+    const r = this.game.city!.research;
+    return PRINCIPLES.filter((p) => p.gives.includes(tag) && !p.needs?.includes(tag) && (isLiveField(p.field) || r.discoveries.some((d) => d.principle === p.id)));
+  }
+
+  private web(detail: HTMLElement): SVGSVGElement {
+    const r = this.game.city!.research;
+    const tags = r.civ().tags;
+    const done = new Set(r.discoveries.map((d) => d.principle));
+    // What research can still reach, plus anything the city already studied.
+    const shown = PRINCIPLES.filter((p) => done.has(p.id) || (isLiveField(p.field) && (p.needs ?? []).every((t) => tags.has(t) || this.teachers(t).length)));
+    const cols = FIELDS.filter((f) => shown.some((p) => p.field === f.id));
+    const colW = 236, nodeW = 200, nodeH = 46, rowH = 60, top = 40;
     const pos = new Map<string, { x: number; y: number }>();
-    const nodes: SVGElement[] = [];
-    const edges: SVGElement[] = [];
-    const open = new Set(availablePrinciples(civ).map((p) => p.id));
-    const studied = new Set(r.discoveries.map((d) => d.principle));
+    const nodes = new Map<string, SVGElement>();
+    const heads: SVGElement[] = [];
+    const edges: [string, string, SVGElement][] = [];
     let rows = 1;
-    // The utility fields, and any other the city made discoveries in before research narrowed.
-    const cols = FIELDS.filter((f) => LIVE_FIELDS.includes(f.id) || r.discoveries.some((d) => d.field === f.id));
+    const select = (p: Principle) => {
+      this.node = p.id;
+      for (const [id, el] of nodes) el.classList.toggle('sel', id === p.id);
+      for (const [from, to, el] of edges) el.classList.toggle('sel', from === p.id || to === p.id);
+      this.nodeDetail(detail, p);
+    };
     cols.forEach((f, col) => {
       const x = col * colW + 8;
-      nodes.push(svg('text', { x: x + nodeW / 2, y: 18, 'text-anchor': 'middle', class: 'web-head', fill: hexCss(f.color) }, trim(f.name, 22)));
-      const found = r.discoveries.filter((d) => d.field === f.id).sort((a, b) => a.day - b.day);
-      let row = 0;
-      for (const d of found) {
+      heads.push(svg('text', { x: x + nodeW / 2, y: 18, 'text-anchor': 'middle', class: 'web-head', fill: hexCss(f.color) }, f.name));
+      const list = shown.filter((p) => p.field === f.id).sort((a, b) => (a.needs?.length ?? 0) - (b.needs?.length ?? 0) || a.tier - b.tier);
+      list.forEach((p, row) => {
         const y = top + row * rowH;
-        pos.set(d.id, { x, y });
-        const g = svg('g', { class: 'web-node found', tabindex: 0, role: 'button' },
-          svg('rect', { x, y, width: nodeW, height: nodeH, rx: 7, fill: '#1b2230', stroke: hexCss(f.color), 'stroke-width': 1.5 }),
-          svg('rect', { x, y, width: 4, height: nodeH, rx: 2, fill: hexCss(f.color) }),
-          svg('text', { x: x + 11, y: y + 18, class: 'web-name' }, trim(d.name, 21)),
-          svg('text', { x: x + 11, y: y + 34, class: 'web-sub' }, `${d.kind === 'design' ? 'Facility' : d.kind === 'modifier' ? 'Method' : d.kind === 'component' ? 'Material' : 'Theory'} · ${Math.round(d.quality * 100)}%`),
-          svg('title', {}, `${d.name}\n${d.classification}\nDay ${d.day}, ${d.centerName}`),
+        pos.set(p.id, { x, y });
+        const s = this.stateOf(p);
+        const g = svg('g', { class: `web-node ${s.cls}`, tabindex: 0, role: 'button', 'aria-label': `${p.name}: ${s.label}` },
+          svg('rect', { x, y, width: nodeW, height: nodeH, rx: nodeH / 2 }),
+          svg('circle', { cx: x + 23, cy: y + nodeH / 2, r: 15, class: 'web-dot' }),
+          mark(s.cls, x + 15, y + nodeH / 2 - 8),
+          svg('text', { x: x + 45, y: y + 19, class: 'web-name' }, trim(p.name, 24)),
+          svg('text', { x: x + 45, y: y + 35, class: 'web-sub' }, s.cls.includes('locked') ? 'Locked' : s.label),
+          svg('title', {}, `${p.name}: ${s.label}`),
         );
-        g.addEventListener('click', () => this.open({ discoveryId: d.id }));
-        nodes.push(g);
-        row++;
-      }
-      // The frontier: methods in this field not yet studied.
-      const frontier = PRINCIPLES.filter((p) => p.field === f.id && !studied.has(p.id))
-        .map((p) => ({ p, open: open.has(p.id), known: (p.needs ?? []).filter((t) => civ.tags.has(t)).length }))
-        .filter((x) => x.open || x.known > 0)
-        .sort((a, b) => Number(b.open) - Number(a.open) || b.known - a.known)
-        .slice(0, 4);
-      for (const fr of frontier) {
-        const y = top + row * rowH;
-        pos.set(`p:${fr.p.id}`, { x, y });
-        const needs = (fr.p.needs ?? []).map((t) => `${TAG_NAMES[t] ?? t}${civ.tags.has(t) ? ' ✓' : ''}`).join(', ');
-        nodes.push(svg('g', { class: `web-node ${fr.open ? 'open' : 'hint'}` },
-          svg('rect', { x, y, width: nodeW, height: nodeH, rx: 7, fill: 'none', stroke: hexCss(f.color), 'stroke-width': 1.2, 'stroke-dasharray': fr.open ? '5 4' : '2 4', opacity: fr.open ? 0.9 : 0.5 }),
-          svg('text', { x: x + 11, y: y + 18, class: `web-name${fr.open ? '' : ' blur'}` }, fr.open ? trim(fr.p.name, 21) : '? ? ?'),
-          svg('text', { x: x + 11, y: y + 34, class: 'web-sub' }, fr.open ? (fr.p.build ? `Could become a ${trim(FUNCTION_LABEL[fr.p.build], 14)}` : 'Open to study') : `Needs ${trim(needs, 18)}`),
-          svg('title', {}, fr.open ? `${fr.p.name}: open to your centres working in ${f.name.toLowerCase()}.${fr.p.build ? ` Could become a ${FUNCTION_LABEL[fr.p.build]}.` : ''}` : `Something in ${f.name.toLowerCase()} is just out of reach. Needs: ${needs}.`),
-        ));
-        row++;
-      }
-      rows = Math.max(rows, row);
+        g.style.setProperty('--c', hexCss(f.color));
+        g.addEventListener('click', () => select(p));
+        g.addEventListener('keydown', (e) => { if ((e as KeyboardEvent).key === 'Enter') select(p); });
+        nodes.set(p.id, g);
+      });
+      rows = Math.max(rows, list.length);
     });
-    const link = (a: { x: number; y: number }, b: { x: number; y: number }, cls: string) => {
-      const sameCol = Math.abs(a.x - b.x) < 1;
-      const x1 = sameCol ? a.x + nodeW / 2 : a.x < b.x ? a.x + nodeW : a.x;
-      const y1 = sameCol ? a.y + nodeH : a.y + nodeH / 2;
-      const x2 = sameCol ? b.x + nodeW / 2 : a.x < b.x ? b.x : b.x + nodeW;
-      const y2 = sameCol ? b.y : b.y + nodeH / 2;
-      const d = sameCol ? `M${x1},${y1} C${x1 + 26},${y1 + 18} ${x2 + 26},${y2 - 18} ${x2},${y2}` : `M${x1},${y1} C${(x1 + x2) / 2},${y1} ${(x1 + x2) / 2},${y2} ${x2},${y2}`;
-      edges.push(svg('path', { d, class: `web-edge ${cls}` }));
-    };
-    for (const d of r.discoveries) {
-      const to = pos.get(d.id);
-      if (!to) continue;
-      for (const bId of d.basis) {
-        const from = pos.get(bId);
-        if (from) link(from, to, 'basis');
-      }
-      for (const pid of d.opened) {
-        const fr = pos.get(`p:${pid}`);
-        if (fr) link(to, fr, 'opened');
+    for (const p of shown) {
+      for (const tag of p.needs ?? []) {
+        for (const from of this.teachers(tag)) {
+          const a = pos.get(from.id), b = pos.get(p.id);
+          if (!a || !b) continue;
+          const sameCol = a.x === b.x;
+          const x1 = sameCol || a.x < b.x ? a.x + nodeW : a.x;
+          const x2 = sameCol || a.x > b.x ? b.x + nodeW : b.x;
+          const y1 = a.y + nodeH / 2, y2 = b.y + nodeH / 2;
+          const d = sameCol ? `M${x1},${y1} C${x1 + 28},${y1} ${x2 + 28},${y2} ${x2},${y2}` : `M${x1},${y1} C${(x1 + x2) / 2},${y1} ${(x1 + x2) / 2},${y2} ${x2},${y2}`;
+          edges.push([from.id, p.id, svg('path', { d, class: 'web-edge basis' })]);
+        }
       }
     }
     const width = cols.length * colW + 8;
     const height = top + rows * rowH + 10;
-    return svg('svg', { class: 'rs-web', width, height, viewBox: `0 0 ${width} ${height}`, role: 'img', 'aria-label': 'Knowledge web' }, ...edges, ...nodes);
+    const root = svg('svg', { class: 'rs-web', width, height, viewBox: `0 0 ${width} ${height}`, role: 'img', 'aria-label': 'Research map' }, ...heads, ...edges.map((e) => e[2]), ...nodes.values());
+    const first = shown.find((p) => p.id === this.node) ?? shown.find((p) => ['active', 'open offered'].includes(this.stateOf(p).cls)) ?? shown[0];
+    if (first) select(first);
+    return root;
+  }
+
+  private nodeDetail(el: HTMLElement, p: Principle): void {
+    const r = this.game.city!.research;
+    const tags = r.civ().tags;
+    const s = this.stateOf(p);
+    const results = r.discoveries.filter((d) => d.principle === p.id);
+    const lab = [...r.centers.values()].find((c) => c.active?.plan.principle === p.id || c.offers.some((o) => o.principle === p.id))
+      ?? (s.cls === 'open upgrade' ? [...r.centers.values()][0] : undefined);
+    const gives = [
+      p.build ? `A new ${FUNCTION_LABEL[p.build]}` : '',
+      p.mod ? `City-wide improvement to ${MODIFIER_LABEL[p.mod]}` : '',
+      p.comp ? `A new material: ${COMPONENT_LABEL[p.comp]}` : '',
+      ...p.gives.map((t) => `Knowledge: ${TAG_NAMES[t] ?? t}`),
+    ].filter(Boolean);
+    el.innerHTML = '';
+    const pills = (label: string, items: HTMLElement[]) => h('div', { class: 'rs-pills' }, h('span', { class: 'rs-label' }, label), ...items);
+    el.append(
+      h('div', { class: 'rs-plan-title' }, p.name, ' ', h('span', { class: 'rs-badge info' }, s.label)),
+      pills('Gives', gives.map((t) => h('span', { class: 'rs-pill' }, t))),
+      p.needs?.length ? pills('Needs', p.needs.map((t) => h('span', { class: `rs-pill ${tags.has(t) ? 'met' : 'unmet'}`, 'data-tip': `Learned from: ${this.teachers(t).map((x) => x.name).join(' or ')}` }, icon(tags.has(t) ? 'check' : 'lock', 11), TAG_NAMES[t] ?? t))) : h('span'),
+      h('div', { class: 'rs-rel' },
+        ...results.map((d) => h('button', { class: 'rs-link', onclick: () => this.open({ discoveryId: d.id }) }, `See result: ${d.name}`)),
+        lab ? h('button', { class: 'btn small primary', onclick: () => { this.centreId = lab.id; this.tab = 'centres'; this.render(); } }, 'Go to the lab') : null),
+    );
+    el.title = s.why;
   }
 
   // ── Discoveries ──
@@ -654,10 +712,10 @@ export class ResearchDialog extends Modal {
   private renderDiscoveries(b: HTMLElement): void {
     const r = this.game.city!.research;
     if (!r.discoveries.length) {
-      b.append(h('div', { class: 'rs-empty' }, icon('flask', 30), h('div', { class: 'rs-empty-title' }, 'Nothing discovered yet'), h('div', null, 'Every experiment that succeeds adds to this archive: what was found, why it matters and what it led to.')));
+      b.append(h('div', { class: 'rs-empty' }, icon('flask', 30), h('div', { class: 'rs-empty-title' }, 'No results yet'), h('div', null, 'Finish an experiment to see it here.')));
       return;
     }
-    const input = h('input', { class: 'rs-search', type: 'search', placeholder: 'Search discoveries, methods, substances…', value: this.search }) as HTMLInputElement;
+    const input = h('input', { class: 'rs-search', type: 'search', placeholder: 'Search', value: this.search }) as HTMLInputElement;
     input.addEventListener('input', () => {
       this.search = input.value;
       this.renderList(list);
@@ -667,7 +725,7 @@ export class ResearchDialog extends Modal {
       h('div', { class: 'rs-filters' }, input,
         h('div', { class: 'rs-filter-row' },
           h('button', { class: `rs-filter${this.filter === 'all' ? ' active' : ''}`, onclick: () => { this.filter = 'all'; this.render(); } }, 'All fields'),
-          ...FIELDS.filter((f) => used.has(f.id)).map((f) => h('button', { class: `rs-filter${this.filter === f.id ? ' active' : ''}`, style: `--c:${hexCss(f.color)}`, onclick: () => { this.filter = f.id; this.render(); } }, f.name)),
+          ...FIELDS.filter((f) => used.has(f.id)).map((f) => h('button', { class: `rs-filter${this.filter === f.id ? ' active' : ''}`, style: '', onclick: () => { this.filter = f.id; this.render(); } }, f.name)),
         ),
       ),
     );
@@ -681,7 +739,7 @@ export class ResearchDialog extends Modal {
     list.innerHTML = '';
     const q = this.search.trim().toLowerCase();
     const matches = r.discoveries.filter((d) => (this.filter === 'all' || d.field === this.filter) && (!q || [d.name, d.classification, d.description, PRINCIPLE_BY_ID.get(d.principle)?.name ?? '', RESOURCE_BY_ID.get(d.resource)?.name ?? ''].join(' ').toLowerCase().includes(q)));
-    if (!matches.length) list.append(h('div', { class: 'hint small' }, 'No discoveries match.'));
+    if (!matches.length) list.append(h('div', { class: 'hint small' }, 'No results match.'));
     for (const d of [...matches].reverse()) list.append(this.discoveryCard(d));
     if (this.focus) {
       const el = list.querySelector(`[data-disc="${this.focus}"]`);
@@ -700,23 +758,31 @@ export class ResearchDialog extends Modal {
     const link = (x: Discovery) => h('button', { class: 'rs-link', onclick: () => { this.focus = x.id; this.search = ''; this.filter = 'all'; this.render(); } }, x.name);
     return h('div', { class: 'rs-disc', 'data-disc': d.id, style: `--c:${fieldColor(d.field)}` },
       h('div', { class: 'rs-disc-head' },
-        h('div', null, h('div', { class: 'rs-disc-name' }, d.name), h('div', { class: 'rs-disc-class' }, d.classification)),
+        h('div', null, h('div', { class: 'rs-disc-name', 'data-tip': d.description }, d.name), h('div', { class: 'rs-disc-class' }, d.classification)),
         h('div', { class: 'rs-disc-tags' }, fieldChip(d.field), outcomeBadge(d.outcome)),
       ),
-      h('div', { class: 'rs-disc-desc' }, d.description),
       d.effects.length || d.drawbacks.length
         ? h('div', { class: 'rs-effects' }, ...d.effects.map((e) => h('span', { class: 'pos' }, describeEffect(e))), ...d.drawbacks.map((e) => h('span', { class: 'neg' }, describeEffect(e))))
         : null,
+      h('div', { class: 'rs-use' }, this.useLine(d)),
+      design ? h('button', { class: 'btn small primary', onclick: () => this.build(design) }, icon('build', 13), `Place ${design.name}`) : null,
       retro ? this.retrofitBlock(retro) : null,
       h('div', { class: 'rs-disc-meta' },
         h('span', null, `${dateOf(d.day)} · ${d.centerName} · quality ${Math.round(d.quality * 100)}%`),
-        d.tags.length ? h('span', null, `Knowledge: ${d.tags.map((t) => TAG_NAMES[t] ?? t).join(', ')}`) : null,
+        d.tags.length ? h('span', null, `Learned ${d.tags.map((t) => TAG_NAMES[t] ?? t).join(', ')}`) : null,
       ),
-      d.basis.length ? h('div', { class: 'rs-rel' }, h('span', null, 'Built on'), ...d.basis.map(by).filter((x): x is Discovery => !!x).map(link)) : null,
-      d.opened.length ? h('div', { class: 'rs-rel' }, h('span', null, 'Opened research'), ...d.opened.map((id) => h('i', null, PRINCIPLE_BY_ID.get(id)?.name ?? id))) : null,
+      d.basis.length ? h('div', { class: 'rs-rel' }, h('span', null, 'Based on'), ...d.basis.map(by).filter((x): x is Discovery => !!x).map(link)) : null,
+      d.opened.length ? h('div', { class: 'rs-rel' }, h('span', null, 'Unlocked experiments'), ...d.opened.map((id) => h('i', null, PRINCIPLE_BY_ID.get(id)?.name ?? id))) : null,
       led.length ? h('div', { class: 'rs-rel' }, h('span', null, 'Led to'), ...led.map(link)) : null,
       design ? h('div', { class: 'rs-rel' }, h('span', null, 'Building'), h('button', { class: 'rs-link', onclick: () => { this.tab = 'buildings'; this.focus = design.id; this.render(); } }, design.name)) : null,
     );
+  }
+
+  /** Where the player can use a result. */
+  private useLine(d: Discovery): string {
+    if (d.designId) return 'Ready to place';
+    if (d.effects.length) return 'Active city-wide';
+    return 'Opens new experiments';
   }
 
   private retrofitBlock(o: RetrofitOffer): HTMLElement {
@@ -729,8 +795,8 @@ export class ResearchDialog extends Modal {
       o.applied
         ? h('div', { class: 'rs-muted' }, `Carried out ${dateOf(done?.day ?? 0)} on ${o.buildings} building${o.buildings === 1 ? '' : 's'} for ${formatMoney(o.cost)}.`)
         : o.buildings
-          ? h('button', { class: 'btn small', disabled: city.economy.canAfford(o.cost) ? null : '', onclick: () => this.act(r.applyRetrofit(o.id)) }, icon('build', 13), `Retrofit ${o.buildings} ${o.targetLabel} (${formatMoney(o.cost)})`)
-          : h('div', { class: 'rs-muted' }, `No ${o.targetLabel} to retrofit yet.`),
+          ? h('button', { class: 'btn small', disabled: city.economy.canAfford(o.cost) ? null : '', onclick: () => this.act(r.applyRetrofit(o.id)) }, icon('build', 13), `Upgrade ${o.buildings} ${o.targetLabel} (${formatMoney(o.cost)})`)
+          : h('div', { class: 'rs-muted' }, `You have no ${o.targetLabel} to upgrade yet.`),
     );
   }
 
@@ -741,14 +807,14 @@ export class ResearchDialog extends Modal {
     const designs = [...r.designs.values()];
     const offers = r.retrofitOffers();
     if (offers.length) {
-      b.append(h('div', { class: 'section-title' }, 'Retrofit programmes', h('span', { class: 'rs-muted' }, ' · bring discoveries to the buildings you already have')));
+      b.append(h('div', { class: 'section-title' }, 'Upgrades'));
       b.append(h('div', { class: 'rs-retrofits' }, ...offers.map((o) => this.retrofitBlock(o))));
     }
     if (!designs.length) {
-      b.append(h('div', { class: 'rs-empty' }, icon('build', 30), h('div', { class: 'rs-empty-title' }, 'No buildings designed yet'), h('div', null, 'Experiments taken toward “build a pilot facility” can produce buildings unique to your city, composed from the methods and materials your researchers discovered. Once one has been in service a while, your scientists can develop its next version.')));
+      b.append(h('div', { class: 'rs-empty' }, icon('build', 30), h('div', { class: 'rs-empty-title' }, 'No new buildings yet'), h('div', null, 'Some experiments can end in one.')));
       return;
     }
-    if (offers.length) b.append(h('div', { class: 'section-title' }, 'Your buildings'));
+    if (offers.length) b.append(h('div', { class: 'section-title' }, 'Buildings'));
     const grid = h('div', { class: 'rs-designs' });
     for (const d of designs.reverse()) grid.append(this.designCard(d));
     b.append(grid);
@@ -808,11 +874,10 @@ export class ResearchDialog extends Modal {
       h('div', { class: 'rs-design-pic' }, img),
       h('div', { class: 'rs-design-body' },
         name,
-        h('div', { class: 'rs-disc-class' }, `${FUNCTION_LABEL[d.fn]} · ${disc && disc.name !== d.name ? `from ${disc.name}` : `designed at ${disc?.centerName ?? 'your utility lab'}`}${built ? ` · ${built} built` : ''}`),
-        h('div', { class: 'rs-disc-desc' }, d.description),
+        h('div', { class: 'rs-disc-class', 'data-tip': d.description }, `${FUNCTION_LABEL[d.fn]} · ${disc && disc.name !== d.name ? `from ${disc.name}` : `designed at ${disc?.centerName ?? 'your utility lab'}`}${built ? ` · ${built} built` : ''}`),
         rowsEl(designRows(d, cost)),
         h('div', { class: 'rs-traits' }, ...d.traits.slice(0, 8).map((t) => h('span', null, t))),
-        h('button', { class: 'btn primary', disabled: city.economy.canAfford(cost) ? null : '', onclick: () => this.build(d) }, icon('build', 13), `Build (${formatMoney(cost)})`),
+        h('button', { class: 'btn primary', disabled: city.economy.canAfford(cost) ? null : '', onclick: () => this.build(d) }, icon('build', 13), `Place on map (${formatMoney(cost)})`),
         h('details', { class: 'rs-details' }, h('summary', null, 'History'), rowsEl(history)),
         this.compare(d, cost),
       ),
@@ -851,7 +916,7 @@ export class ResearchDialog extends Modal {
   private renderHistory(b: HTMLElement): void {
     const r = this.game.city!.research;
     if (!r.records.length && !r.milestones.size) {
-      b.append(h('div', { class: 'rs-empty' }, icon('clock', 30), h('div', { class: 'rs-empty-title' }, 'No experiments run yet')));
+      b.append(h('div', { class: 'rs-empty' }, icon('clock', 30), h('div', { class: 'rs-empty-title' }, 'Nothing finished yet')));
       return;
     }
     const kinds: [typeof this.logKind, string][] = [['all', 'Everything'], ['found', 'Discoveries'], ['setback', 'Setbacks'], ['milestone', 'Milestones']];
@@ -860,7 +925,7 @@ export class ResearchDialog extends Modal {
       h('div', { class: 'rs-filter-row' }, ...kinds.map(([k, label]) => h('button', { class: `rs-filter${this.logKind === k ? ' active' : ''}`, onclick: () => { this.logKind = k; this.render(); } }, label))),
       h('div', { class: 'rs-filter-row' },
         h('button', { class: `rs-filter${this.logField === 'all' ? ' active' : ''}`, onclick: () => { this.logField = 'all'; this.render(); } }, 'All fields'),
-        ...FIELDS.filter((f) => used.has(f.id)).map((f) => h('button', { class: `rs-filter${this.logField === f.id ? ' active' : ''}`, style: `--c:${hexCss(f.color)}`, onclick: () => { this.logField = f.id; this.render(); } }, f.name)),
+        ...FIELDS.filter((f) => used.has(f.id)).map((f) => h('button', { class: `rs-filter${this.logField === f.id ? ' active' : ''}`, style: '', onclick: () => { this.logField = f.id; this.render(); } }, f.name)),
       ),
     ));
     type Entry = { day: number; el: HTMLElement; important: boolean };
@@ -895,7 +960,7 @@ export class ResearchDialog extends Modal {
         entries.push({
           day: r.milestoneDays.get(id) ?? 0,
           important: true,
-          el: h('div', { class: 'rs-tl-item key rs-tl-ms' }, h('i', { class: 'rs-tl-dot' }), h('div', null, h('div', { class: 'rs-log-head' }, h('b', null, `Milestone: ${m.title}`), h('span', { class: 'rs-badge good' }, 'Reached')), h('div', { class: 'rs-muted' }, `${m.goal} · ${m.reward}`))),
+          el: h('div', { class: 'rs-tl-item key rs-tl-ms' }, h('i', { class: 'rs-tl-dot' }), h('div', null, h('div', { class: 'rs-log-head' }, h('b', null, `Milestone: ${m.title}`), h('span', { class: 'rs-badge good' }, 'Reached')), h('div', { class: 'rs-muted' }, m.reward))),
         });
       }
     }
@@ -930,7 +995,6 @@ export class DiscoveryDialog extends Modal {
     if (!city || !d) return;
     const r = city.research;
     const design = d.designId ? r.designs.get(d.designId) : undefined;
-    const field = FIELD_BY_ID.get(d.field)!;
     const retro = r.retrofitOffers().find((o) => o.id === d.id);
     const b = this.body;
     b.innerHTML = '';
@@ -948,22 +1012,22 @@ export class DiscoveryDialog extends Modal {
     const firstInField = r.discoveries.filter((x) => x.field === d.field).length === 1;
     const unlocked = firstInField ? POLICIES.filter((p) => p.requiresField === d.field && !city.policies.lockReason(p.id)) : [];
     b.append(
-      h('div', { class: 'rs-reveal', style: `--c:${hexCss(field.color)}` },
-        h('div', { class: 'rs-reveal-kicker' }, d.outcome === 'unexpected' ? 'An unexpected discovery' : d.outcome === 'breakthrough' ? 'A breakthrough' : d.outcome === 'partial' ? 'A partial result' : 'A new discovery'),
+      h('div', { class: 'rs-reveal', style: '' },
+        h('div', { class: 'rs-reveal-kicker' }, d.outcome === 'unexpected' ? 'Research complete: a surprise' : d.outcome === 'breakthrough' ? 'Research complete: big success' : d.outcome === 'partial' ? 'Research complete: partial success' : 'Research complete'),
         h('div', { class: 'rs-reveal-name' }, d.name),
         h('div', { class: 'rs-disc-tags' }, fieldChip(d.field), h('span', { class: 'rs-muted' }, d.classification)),
         design ? h('div', { class: 'rs-design-pic big' }, img) : null,
         h('div', { class: 'rs-disc-desc' }, d.description),
-        d.effects.length || d.drawbacks.length ? h('div', null, h('div', { class: 'section-title' }, 'What changes now'), h('div', { class: 'rs-effects' }, ...d.effects.map((e) => h('span', { class: 'pos' }, describeEffect(e))), ...d.drawbacks.map((e) => h('span', { class: 'neg' }, describeEffect(e))))) : null,
+        d.effects.length || d.drawbacks.length ? h('div', null, h('div', { class: 'section-title' }, 'Active now, across the city'), h('div', { class: 'rs-effects' }, ...d.effects.map((e) => h('span', { class: 'pos' }, describeEffect(e))), ...d.drawbacks.map((e) => h('span', { class: 'neg' }, describeEffect(e))))) : null,
         design ? h('div', null, h('div', { class: 'section-title' }, (design.version ?? 1) > 1 ? 'The next version of your building' : 'A building only your city has'), rowsEl(designRows(design, st ? r.costOf(st) : design.stats.cost))) : null,
-        retro && !retro.applied ? h('div', null, h('div', { class: 'section-title' }, 'A retrofit is possible'), h('div', { class: 'rs-muted' }, retro.summary)) : null,
+        retro && !retro.applied ? h('div', null, h('div', { class: 'section-title' }, 'You can now upgrade existing buildings'), h('div', { class: 'rs-muted' }, retro.summary)) : null,
         unlocked.length ? h('div', { class: 'hint small' }, `New policy available: ${unlocked.map((p) => p.name).join(', ')} (City Info → Policies).`) : null,
-        d.opened.length ? h('div', null, h('div', { class: 'section-title' }, 'New lines of research'), h('div', { class: 'rs-traits' }, ...d.opened.map((pid) => h('span', null, PRINCIPLE_BY_ID.get(pid)?.name ?? pid)))) : null,
-        d.tags.length && !d.opened.length ? h('div', { class: 'hint small' }, `Your scientists now understand ${d.tags.map((t) => TAG_NAMES[t] ?? t).join(' and ')}: related experiments get safer.`) : null,
+        d.opened.length ? h('div', null, h('div', { class: 'section-title' }, 'Unlocked experiments'), h('div', { class: 'rs-traits' }, ...d.opened.map((pid) => h('span', null, PRINCIPLE_BY_ID.get(pid)?.name ?? pid)))) : null,
+        d.tags.length && !d.opened.length ? h('div', { class: 'hint small' }, `Your scientists learned ${d.tags.map((t) => TAG_NAMES[t] ?? t).join(' and ')}. This can unlock more experiments.`) : null,
       ),
       h('div', { class: 'modal-actions' },
-        h('button', { class: 'btn', onclick: () => { this.close(); this.game.ui.research.open({ discoveryId: d.id }); } }, 'Open the archive'),
-        design ? h('button', { class: 'btn primary', onclick: () => { this.close(); this.game.ui.research.open({ designId: design.id }); } }, icon('build', 14), 'See the building') : h('button', { class: 'btn primary', onclick: () => this.close() }, 'Continue'),
+        h('button', { class: 'btn', onclick: () => { this.close(); this.game.ui.research.open({ discoveryId: d.id }); } }, 'See all results'),
+        design ? h('button', { class: 'btn primary', onclick: () => { this.close(); this.game.ui.research.open({ designId: design.id }); } }, icon('build', 14), 'See the new building') : h('button', { class: 'btn primary', onclick: () => this.close() }, 'Back to the city'),
       ),
     );
     this.open();

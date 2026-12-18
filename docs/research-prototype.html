@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Meridian research bench – prototype</title>
+<style>
+@font-face{font-family:'IBM Plex Sans';font-weight:400;src:url(../node_modules/@fontsource/ibm-plex-sans/files/ibm-plex-sans-latin-400-normal.woff2)}
+@font-face{font-family:'IBM Plex Sans';font-weight:500;src:url(../node_modules/@fontsource/ibm-plex-sans/files/ibm-plex-sans-latin-500-normal.woff2)}
+@font-face{font-family:'IBM Plex Sans';font-weight:600;src:url(../node_modules/@fontsource/ibm-plex-sans/files/ibm-plex-sans-latin-600-normal.woff2)}
+@font-face{font-family:'IBM Plex Mono';font-weight:400;src:url(../node_modules/@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-400-normal.woff2)}
+@font-face{font-family:'IBM Plex Mono';font-weight:500;src:url(../node_modules/@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-500-normal.woff2)}
+:root{--bg:#131619;--panel:#191c20;--line:#2e343b;--text:#e6e9ed;--dim:#8b94a0;--acc:#5b8def;--warn:#d9a33d;--ok:#4fbf86}
+*{box-sizing:border-box}body{margin:0;background:#0b0d0f;color:var(--text);font:14px/1.4 'IBM Plex Sans','Segoe UI',sans-serif;display:grid;place-items:center;min-height:100vh}
+.dlg{width:1180px;background:var(--bg);border:1px solid var(--line)}
+header{display:flex;justify-content:space-between;align-items:baseline;padding:16px 24px;border-bottom:1px solid var(--line)}
+h1{font-size:18px;margin:0;font-weight:600}.dim{color:var(--dim)}
+.tabs{display:flex;gap:22px;padding:0 24px;border-bottom:1px solid var(--line)}.tabs span{padding:10px 0;color:var(--dim)}.tabs .on{color:var(--text);box-shadow:inset 0 -2px var(--acc)}
+.body{display:grid;grid-template-columns:1fr 360px}
+.stage{padding:20px 24px;border-right:1px solid var(--line)}
+.lab{font:500 11px 'IBM Plex Sans';letter-spacing:.07em;text-transform:uppercase;color:var(--dim)}
+h2{font-size:20px;margin:4px 0 2px;font-weight:600}
+svg{width:100%;display:block;margin-top:10px;background:
+ linear-gradient(var(--line) 1px,transparent 1px) 0 0/40px 40px,linear-gradient(90deg,var(--line) 1px,transparent 1px) 0 0/40px 40px;background-color:#101316;border:1px solid var(--line)}
+svg text{font-family:'IBM Plex Sans';fill:var(--text)}svg .m{font-family:'IBM Plex Mono'}
+.node{cursor:default}.node rect{fill:var(--panel);stroke:var(--line)}.node:hover rect{stroke:var(--acc)}
+.pipe{fill:none;stroke:var(--acc);stroke-linecap:round;transition:stroke-width .35s}
+.flow{fill:none;stroke:#cfe0ff;stroke-dasharray:2 14;stroke-linecap:round;animation:f linear infinite}
+@keyframes f{to{stroke-dashoffset:-16}}
+.forecast{margin-top:14px;display:grid;grid-template-columns:110px 1fr 90px;gap:12px;align-items:center}
+.scale{position:relative;height:26px;border-bottom:1px solid var(--line)}
+.band{position:absolute;top:6px;height:12px;background:var(--acc);opacity:.85;transition:left .35s,width .35s}
+.ghost{position:absolute;top:10px;height:4px;background:var(--dim);opacity:.45;transition:left .35s,width .35s}
+.tick{position:absolute;top:0;font:11px 'IBM Plex Mono';color:var(--dim);transform:translateX(-50%);top:30px}
+.side{padding:20px 22px;display:flex;flex-direction:column;gap:6px}
+.opt{border:1px solid var(--line);padding:11px 12px;cursor:pointer;background:transparent;text-align:left;color:inherit;font:inherit;position:relative;transition:border-color .15s,background .15s}
+.opt:hover{border-color:#47505a}.opt.sel{border-color:var(--acc);background:#1a2130}
+.opt b{font-weight:500}.opt small{display:block;color:var(--dim)}
+.opt .n{position:absolute;right:12px;top:11px;font:12px 'IBM Plex Mono';color:var(--dim);text-align:right}
+.opt .risk{color:var(--warn)}
+.go{margin-top:8px;background:var(--acc);color:#07101f;border:0;padding:11px 14px;font:500 14px 'IBM Plex Sans';cursor:pointer}
+.go:disabled{background:var(--line);color:var(--dim);cursor:default}
+.note{font-size:12px;color:var(--dim)}
+.stamp{position:absolute;opacity:0;transition:opacity .5s}
+</style></head><body>
+<div class="dlg">
+<header><h1>Research</h1><span class="dim">Close</span></header>
+<div class="tabs"><span class="on">Experiments</span><span>Research map</span><span>Results</span><span>Buildings</span><span>History</span></div>
+<div class="body">
+ <div class="stage">
+  <div class="lab">Utility Lab · Harbour St</div>
+  <h2 id="head">Battery storage</h2>
+  <div class="dim" id="sub">Pick an approach.</div>
+  <svg id="bench" viewBox="0 0 760 330"></svg>
+  <div class="forecast"><div><div class="lab">Likely quality</div><div class="note" id="fq">—</div></div>
+   <div class="scale" id="scale"></div><div class="m note" id="days" style="font-family:'IBM Plex Mono'">—</div></div>
+ </div>
+ <div class="side">
+  <div class="lab">Approach</div><div id="opts" style="display:grid;gap:6px"></div>
+  <button class="go" id="go" disabled>Pick an approach</button>
+  <div class="note" id="auto">Auto-picks in 5 days.</div>
+ </div>
+</div></div>
+<script>
+const NS='http://www.w3.org/2000/svg',$=id=>document.getElementById(id);
+const OPTS=[{n:'Standard cells',d:'Steady',cost:12000,days:14,q:55,r:8,risk:'Low'},
+{n:'Fast cells',d:'Fast, swingy',cost:18000,days:8,q:50,r:24,risk:'High'},
+{n:'Long-life cells',d:'Slow, best result',cost:26000,days:21,q:78,r:8,risk:'Low'}];
+const INPUTS=[['Harbour wind','2 wind farms nearby',60],['Salt air','Corrodes metal',150],['Spare power','+12 MW at the lab',240]];
+let sel=null,run=null,t0=0;
+const svg=$('bench');
+function el(tag,a,p=svg,txt){const e=document.createElementNS(NS,tag);for(const k in a)e.setAttribute(k,a[k]);if(txt!=null)e.textContent=txt;p.appendChild(e);return e}
+// apparatus
+const AX=330,AY=70,AW=110,AH=190;
+const pipesIn=INPUTS.map(([n,s,y],i)=>{
+ const g=el('g',{class:'node'});el('rect',{x:20,y:y-22,width:150,height:44},g);
+ el('text',{x:32,y:y-3,'font-size':13,'font-weight':500},g,n);el('text',{x:32,y:y+14,'font-size':11,fill:'#8b94a0'},g,s).style.fill='#8b94a0';
+ const p=el('path',{class:'pipe'}),f=el('path',{class:'flow'});return {p,f,y}});
+const out=el('path',{class:'pipe'}),outf=el('path',{class:'flow'});
+el('rect',{x:AX,y:AY,width:AW,height:AH,fill:'#191c20',stroke:'#47505a'});
+const fill=el('rect',{x:AX+6,y:AY+AH-6,width:AW-12,height:0,fill:'#5b8def',opacity:.9});
+for(let i=1;i<6;i++)el('line',{x1:AX,x2:AX+14,y1:AY+i*AH/6,y2:AY+i*AH/6,stroke:'#47505a'});
+const pct=el('text',{x:AX+AW/2,y:AY+AH/2+4,'text-anchor':'middle','font-size':22,class:'m','font-weight':500},svg,'');
+el('text',{x:AX+AW/2,y:AY-10,'text-anchor':'middle','font-size':11,fill:'#8b94a0'},svg,'APPARATUS').style.fill='#8b94a0';
+// output building
+const OX=600;
+const bld=el('g',{});el('rect',{x:OX,y:110,width:130,height:110,fill:'#191c20',stroke:'#47505a','stroke-dasharray':'4 4'},bld);
+for(let r=0;r<3;r++)for(let c=0;c<4;c++)el('rect',{x:OX+14+c*28,y:124+r*30,width:16,height:18,fill:'#2e343b'},bld);
+const bt=el('text',{x:OX+65,y:240,'text-anchor':'middle','font-size':13,'font-weight':500},svg,'Grid battery');
+const bs=el('text',{x:OX+65,y:256,'text-anchor':'middle','font-size':11},svg,'Locked until researched');bs.style.fill='#8b94a0';
+const stampT=el('text',{x:OX+65,y:100,'text-anchor':'middle','font-size':12,'font-weight':600,class:'m'},svg,'');
+let seed=1;const rnd=()=>{seed=(seed*16807)%2147483647;return seed/2147483647};
+function wob(x0,y0,x1,y1,amp,ph){let d=`M${x0},${y0}`;const N=8;for(let i=1;i<=N;i++){const t=i/N,x=x0+(x1-x0)*t,yb=y0+(y1-y0)*(t*t*(3-2*t));d+=` L${x},${yb+Math.sin(ph*2+i*1.9+y0)*amp*(i<N?1:0)}`}return d}
+function draw(ph=0){
+ const o=sel!=null?OPTS[sel]:null,w=o?2+o.q/9:3,amp=o?o.r/6:0,spd=o?Math.max(.25,2.6-o.days/10):1.5;
+ pipesIn.forEach(({p,f,y})=>{const d=wob(170,y,AX,AY+AH/2+(y-150)/4,amp,ph);p.setAttribute('d',d);f.setAttribute('d',d);
+  p.setAttribute('stroke-width',w);p.style.opacity=o?1:.45;f.setAttribute('stroke-width',Math.max(1.5,w/3));f.style.animationDuration=spd+'s'});
+ const d=wob(AX+AW,AY+AH/2,OX,165,amp,ph+1.3);out.setAttribute('d',d);outf.setAttribute('d',d);out.setAttribute('stroke-width',w);out.style.opacity=o?1:.45;outf.setAttribute('stroke-width',Math.max(1.5,w/3));outf.style.animationDuration=spd+'s';
+}
+function forecast(){
+ const sc=$('scale');sc.innerHTML='';
+ OPTS.forEach((o,i)=>{if(i===sel)return;const g=document.createElement('div');g.className='ghost';g.style.left=(o.q-o.r)+'%';g.style.width=2*o.r+'%';sc.appendChild(g)});
+ if(sel!=null){const o=OPTS[sel],b=document.createElement('div');b.className='band';b.style.left=(o.q-o.r)+'%';b.style.width=2*o.r+'%';sc.appendChild(b);
+  $('fq').textContent=`${o.q-o.r}–${o.q+o.r}`;$('days').textContent=o.days+' days'}
+ [0,50,100].forEach(v=>{const t=document.createElement('div');t.className='tick';t.style.left=v+'%';t.textContent=v;sc.appendChild(t)});
+}
+function render(){
+ $('opts').innerHTML='';
+ OPTS.forEach((o,i)=>{const b=document.createElement('button');b.className='opt'+(i===sel?' sel':'');
+  b.innerHTML=`<b>${o.n}</b><small>${o.d}</small><span class="n">$${o.cost.toLocaleString()}<br>${o.days} d<br><span class="${o.risk==='High'?'risk':''}">${o.risk} risk</span></span>`;
+  b.style.minHeight='78px';b.onclick=()=>{if(run)return;sel=i;render();forecast();const g=$('go');g.disabled=false;g.textContent=`Start ${o.n} — $${o.cost.toLocaleString()}`};
+  b.onmouseenter=()=>{if(run||sel!=null)return;const keep=sel;sel=i;forecast();sel=keep};
+  b.onmouseleave=()=>{if(sel==null)forecast()};
+  $('opts').appendChild(b)});
+}
+$('go').onclick=()=>{ if(run||sel==null)return; const o=OPTS[sel];run={o,t:0};t0=performance.now();$('go').disabled=true;$('go').textContent='Running…';$('auto').textContent=o.days+' days, sped up'};
+function finish(){
+ const o=run.o;const res=Math.round(o.q+(rnd()*2-1)*o.r);
+ pct.textContent=res;$('head').textContent=`Battery storage unlocked — quality ${res}`;
+ $('sub').textContent=res>=o.q?'Better than expected':res>=o.q-o.r/2?'As expected':'Rough. Improve it in 30 days';
+ bs.textContent='Available to build';bs.style.fill='#4fbf86';stampT.textContent='UNLOCKED';stampT.style.fill='#4fbf86';
+ bld.firstChild.setAttribute('stroke','#4fbf86');bld.firstChild.removeAttribute('stroke-dasharray');
+ [...bld.querySelectorAll('rect')].slice(1).forEach((r,i)=>setTimeout(()=>r.setAttribute('fill',i%3===0?'#4fbf86':'#3a4a44'),i*70));
+ $('go').disabled=false;$('go').textContent='Run again (demo)';$('go').onclick=()=>location.reload();$('auto').textContent='';
+ run=null;
+}
+function tick(now){
+ const ph=now/500;draw(ph);
+ if(run){const p=Math.min(1,(now-t0)/(2200+run.o.days*110));
+  const h=(AH-12)*p;fill.setAttribute('height',h);fill.setAttribute('y',AY+AH-6-h);pct.textContent=Math.round(p*100)+'%';pct.style.fill=p>.5?'#07101f':'#e6e9ed';
+  if(p>=1){pct.style.fill='#e6e9ed';finish()}}
+ requestAnimationFrame(tick)}
+render();forecast();requestAnimationFrame(tick);
+</script></body></html>

@@ -52,7 +52,7 @@ test('research centre to a discovered building, through save and load', async ({
     const plans = page.locator('.rs-plan');
     const n = await plans.count();
     let pick = 0;
-    for (let i = 0; i < n; i++) if ((await plans.nth(i).innerText()).includes('Pilot facility')) { pick = i; break; }
+    for (let i = 0; i < n; i++) if ((await plans.nth(i).innerText()).includes('New ')) { pick = i; break; }
     const ready = plans.nth(pick).locator('button.btn.primary');
     await expect(ready).toBeEnabled();
     await ready.click();
@@ -83,7 +83,7 @@ test('research centre to a discovered building, through save and load', async ({
     }
     if (design) break;
     if (!(await page.locator('.research-modal').isVisible())) await page.locator('.rail-btn[data-cat="research"]').click();
-    await page.locator('.rs-tabs .ci-tab', { hasText: 'Labs' }).click();
+    await page.locator('.rs-tabs .ci-tab', { hasText: 'Experiments' }).click();
   }
   expect(design).not.toBeNull();
   // From the discovery to the Buildings tab, inspect it, and build it.
@@ -132,7 +132,7 @@ test('research centre to a discovered building, through save and load', async ({
   const still = await game<number>(page, `return [...g.city.buildings.all.values()].filter((b) => b.typeId === '${design}').length;`);
   expect(still).toBe(1);
   await page.locator('.rail-btn[data-cat="research"]').click();
-  await page.locator('.rs-tabs .ci-tab', { hasText: 'Discoveries' }).click();
+  await page.locator('.rs-tabs .ci-tab', { hasText: 'Results' }).click();
   await expect(page.locator('.rs-disc').first()).toBeVisible();
   await shot(page, 'research-archive');
   expect(errors).toEqual([]);

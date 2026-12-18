@@ -23,6 +23,8 @@
     "desktop:release": "npm run build && npm --prefix desktop run release"
   },
   "dependencies": {
+    "@fontsource/ibm-plex-mono": "^5.3.2",
+    "@fontsource/ibm-plex-sans": "^5.3.1",
     "three": "^0.186.1"
   },
   "devDependencies": {
