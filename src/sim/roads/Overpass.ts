@@ -45,3 +45,8 @@ export function plannedLift(net: RoadNetwork, start: { kind: string; nodeId?: nu
   const a = up(start), b = up(end);
   return (s) => liftProfile(s, length, a, b);
 }
+
+/** Lift along a new road that rises only over the given stretches. */
+export function overLift(over: [number, number][]): (s: number) => number {
+  return (s) => Math.max(0, ...over.map(([lo, hi]) => (s < lo || s > hi ? 0 : liftProfile(s - lo, hi - lo, false, false))));
+}

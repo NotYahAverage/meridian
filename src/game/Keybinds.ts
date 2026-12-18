@@ -55,7 +55,7 @@ export const ACTIONS: ActionDef[] = [
   { id: 'flip', label: 'Flip building to the other side of the street', group: 'While building', defaults: ['KeyR'] },
   { id: 'brushSmaller', label: 'Smaller brush / grid blocks', group: 'While building', defaults: ['BracketLeft'] },
   { id: 'brushBigger', label: 'Bigger brush / grid blocks', group: 'While building', defaults: ['BracketRight'] },
-  { id: 'lineFinish', label: 'Finish a transit line', group: 'While building', defaults: ['Enter', 'NumpadEnter'] },
+  { id: 'lineFinish', label: 'Finish a transit line or park outline', group: 'While building', defaults: ['Enter', 'NumpadEnter'] },
   { id: 'lineUndo', label: 'Remove the last stop of a line', group: 'While building', defaults: ['Backspace'] },
 ];
 
@@ -145,14 +145,14 @@ export class Keybinds {
     return b ? bindingName(b) : 'unbound';
   }
 
-  /** Does this key event trigger the action? Held actions ignore modifiers. */
+  /** Does this key event trigger the action? Held actions ignore modifiers, and so do plain keys used while building (Shift and Ctrl are held for snapping). */
   matches(id: string, code: string, mods: { shift?: boolean; ctrl?: boolean; alt?: boolean } = {}): boolean {
     const def = ACTION_BY_ID.get(id);
     const c = NUMPAD_ALIAS[code] ?? code;
     for (const b of this.get(id)) {
       const p = parseBinding(b);
       if (p.code !== code && p.code !== c) continue;
-      if (def?.held) return true;
+      if (def?.held || (def?.group === 'While building' && !p.shift && !p.ctrl && !p.alt)) return true;
       if (!!mods.shift === p.shift && !!mods.ctrl === p.ctrl && !!mods.alt === p.alt) return true;
     }
     return false;

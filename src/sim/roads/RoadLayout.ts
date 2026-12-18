@@ -1,4 +1,4 @@
-import { type PolyPoint, lineIntersect, pointAt } from '../../core/geom2d';
+import { type PolyPoint, lineIntersect, pointAt, projectOnPolyline } from '../../core/geom2d';
 import { TAU } from '../../core/math';
 import type { RoadNetwork, RoadSegment } from './RoadNetwork';
 import { isFreeway, ROAD_TYPES } from './RoadTypes';
@@ -25,7 +25,13 @@ export interface Arm {
 
 export interface NodeLayout {
   nodeId: number;
-  kind: 'isolated' | 'end' | 'through' | 'junction';
+  /** 'merge': a highway carrying straight on while ramps leave or join it. */
+  kind: 'isolated' | 'end' | 'through' | 'junction' | 'merge';
+  /**
+   * For merges, per road: which way along the highway you're heading having arrived by it,
+   * and which way you must be heading to leave by it.
+   */
+  merge?: Map<number, { arrive: 1 | 2; leave: 1 | 2 }>;
   control: NodeControl;
   /** Arms sorted by ascending angle (each next arm lies to the right of the previous). */
   arms: Arm[];
@@ -103,6 +109,9 @@ export class RoadLayout {
       if (dot < -0.82 && sameWidth) kind = 'through';
     }
 
+    const merge = kind === 'junction' ? this.mergeOf(arms) : null;
+    if (merge) kind = 'merge';
+
     if (kind === 'junction') {
       const n = arms.length;
       for (let i = 0; i < n; i++) {
@@ -136,17 +145,18 @@ export class RoadLayout {
     }
 
     let control: NodeControl = 'none';
-    if (arms.length >= 3) {
+    if (arms.length >= 3 && !merge) {
       const types = arms.map((a) => net.getSegment(a.segId).type);
-      const allHighway = types.every((t) => isFreeway(t));
-      const anyMajor = types.some((t) => ROAD_TYPES[t].signals);
-      control = allHighway ? 'none' : anyMajor ? 'signal' : 'yield';
+      const allHighway = types.every((t) => isFreeway(t) || t === 'ramp');
+      // Lights where two main roads meet; a side street joining one just stops and gives way.
+      const majorArms = types.filter((t) => ROAD_TYPES[t].signals).length;
+      control = allHighway ? 'none' : majorArms >= 3 ? 'signal' : 'yield';
       if (arms.some((a) => net.getSegment(a.segId).ring)) control = 'roundabout';
     }
 
     let radius = 0;
     for (const a of arms) radius = Math.max(radius, a.trim);
-    const layout: NodeLayout = { nodeId, kind, control, arms, radius };
+    const layout: NodeLayout = { nodeId, kind, control, arms, radius, merge: merge ?? undefined };
     this.nodes.set(nodeId, layout);
 
     for (const a of arms) {
@@ -154,6 +164,46 @@ export class RoadLayout {
       if (a.atA) seg.trimA = a.trim;
       else seg.trimB = a.trim;
     }
+  }
+
+  /** The merge table of a node where two highway pieces run straight through and ramps run alongside them. */
+  private mergeOf(arms: Arm[]): NodeLayout['merge'] | null {
+    const net = this.net;
+    const type = (a: Arm) => net.getSegment(a.segId).type;
+    const main = arms.filter((a) => isFreeway(type(a)));
+    const ramps = arms.filter((a) => type(a) === 'ramp');
+    if (main.length !== 2 || !ramps.length || main.length + ramps.length !== arms.length) return null;
+    const [a, b] = main;
+    const out: NonNullable<NodeLayout['merge']> = new Map();
+    // Heading 1 runs from a to b.
+    out.set(a.segId, { arrive: 1, leave: 2 });
+    out.set(b.segId, { arrive: 2, leave: 1 });
+    for (const r of ramps) {
+      const seg = net.getSegment(r.segId);
+      const beside = r.dx * a.dx + r.dz * a.dz > 0.95 ? a : r.dx * b.dx + r.dz * b.dz > 0.95 ? b : null;
+      if (!beside) return null;
+      const joining = seg.oneway === (r.atA ? -1 : 1);
+      // An on-ramp comes from alongside one piece and carries on onto the other; an off-ramp the reverse.
+      const heading = joining ? out.get(beside === a ? b.segId : a.segId)!.leave : out.get(beside.segId)!.leave;
+      out.set(r.segId, { arrive: heading, leave: heading });
+    }
+    // Trims: the highway runs on unbroken; a ramp starts where its edge clears the highway's.
+    for (const m of main) m.trim = 0;
+    const proj = { s: 0, dist: 0, x: 0, z: 0, side: 1 };
+    for (const r of ramps) {
+      const seg = net.getSegment(r.segId);
+      const clear = a.asphaltHalf + r.asphaltHalf;
+      const p: PolyPoint = { x: 0, z: 0, tx: 0, tz: 0, i: 0 };
+      let trim = 0;
+      for (; trim < seg.length * 0.85; trim += 2) {
+        pointAt(seg.poly, r.atA ? trim : seg.length - trim, p);
+        let near = Infinity;
+        for (const m of main) near = Math.min(near, projectOnPolyline(net.getSegment(m.segId).poly, p.x, p.z, proj).dist);
+        if (near >= clear) break;
+      }
+      r.trim = trim;
+    }
+    return out;
   }
 
   /** Ensures trims leave a usable middle section and records trimmed end frames. */

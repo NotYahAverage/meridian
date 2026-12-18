@@ -4,8 +4,19 @@
     {
       "name": "meridian-dev",
       "runtimeExecutable": "npm",
-      "runtimeArgs": ["run", "dev"],
+      "runtimeArgs": [
+        "run",
+        "dev"
+      ],
       "port": 5173
+    },
+    {
+      "name": "meridian-coop",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "server/relay.mjs"
+      ],
+      "port": 8787
     }
   ]
 }

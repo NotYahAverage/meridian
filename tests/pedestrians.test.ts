@@ -15,6 +15,10 @@ function town(): City {
   const sp = city.terrain.spawn;
   const x = sp.endX, z = sp.endZ;
   road(city, x + 50, z + 120, x + 350, z + 120);
+  // One cross street is an avenue too, so there are lights to wait at.
+  const middle = [...city.roads.segments.values()].filter((s) => s.type === 'street' && Math.abs(city.roads.getNode(s.a).x - x - 200) < 3 && Math.abs(city.roads.getNode(s.b).x - x - 200) < 3);
+  for (const s of middle) city.roads.retypeSegment(s.id, 'avenue');
+  city.processRoadChanges();
   for (let k = 0; k < 3; k++) {
     fillZone(city, x + 50 + k * 100, z + 40, Zone.ResLow);
     fillZone(city, x + 50 + k * 100, z - 40, k === 1 ? Zone.Commercial : Zone.ResMed);

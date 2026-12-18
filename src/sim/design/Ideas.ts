@@ -229,3 +229,14 @@ export const CATEGORY_LABEL: Record<IdeaCategory, string> = {
   feature: 'Features',
   character: 'Character',
 };
+
+/**
+ * What the architects may put in a saved style: only walls, roofs, features and
+ * shapes they have an idea for. Returns why not (the idea's hint) or null if allowed.
+ * A value no idea covers is always allowed.
+ */
+export function lockedBecause(known: Set<string>, field: 'wall' | 'roof' | 'feature' | 'massing', value: string): string | null {
+  const cards = IDEAS.filter((i) => i[field] === value);
+  if (!cards.length || cards.some((i) => known.has(i.id))) return null;
+  return cards[0].unlock?.hint ?? null;
+}

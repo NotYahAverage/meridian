@@ -237,6 +237,7 @@ export class DesignLab {
     if (!quiet) {
       this.dailyTrials();
       if (this.city.clock.day > 0 && this.city.clock.day % 30 === 0) {
+        this.city.style.monthlyDistricts();
         this.monthlyStyles();
         this.checkBirths();
       }
@@ -722,7 +723,7 @@ export class DesignLab {
           inStyle++;
           continue;
         }
-        if (b.state !== BuildingState.Active || b.progress < 1 || b.age < 90) continue;
+        if (city.style.pinned.has(b.id) || city.style.heldAgainst(b, st.id) || b.state !== BuildingState.Active || b.progress < 1 || b.age < 90) continue;
         cands.push({ b, d: d * (0.6 + 0.8 * r.next()) });
       }
       // Not everyone renovates: past its share of the neighbourhood, a style stops converting.
@@ -743,7 +744,7 @@ export class DesignLab {
     const out = new Map<number, number>();
     for (const b of this.city.buildings.all.values()) {
       if (b.kind !== 'zoned' || b.typeId === 'proto') continue;
-      const id = this.styleById.has(b.movement) ? b.movement : 0;
+      const id = this.styleById.has(b.movement) || this.city.style.movements[b.movement]?.custom ? b.movement : 0;
       out.set(id, (out.get(id) ?? 0) + 1);
     }
     return out;

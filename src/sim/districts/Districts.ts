@@ -6,7 +6,13 @@ export interface District {
   id: number;
   name: string;
   color: [number, number, number];
+  /** The architectural style (movement id) the district's guideline asks for. */
+  style?: number;
+  /** Encourage: leans that way. Require: strongly so, and owners renovate the rest to match. */
+  rule?: StyleRule;
 }
+
+export type StyleRule = 'encourage' | 'require';
 
 const NAMES = [
   'Harbor Heights', 'Old Mill', 'Westbrook', 'Cedar Grove', 'Riverside', 'Market Quarter', 'Northgate',
@@ -96,6 +102,49 @@ export class Districts {
     const ix = clamp(Math.floor(x / GRID_CELL), 0, GRID_RES - 1);
     const iz = clamp(Math.floor(z / GRID_CELL), 0, GRID_RES - 1);
     return this.grid[iz * GRID_RES + ix];
+  }
+
+  /** Sets (or with `style` null clears) a district's style guideline. */
+  setStyle(id: number, style: number | null, rule: StyleRule = 'encourage'): void {
+    const d = this.list.get(id);
+    if (!d) return;
+    if (style === null || !Number.isInteger(style) || style < 0) {
+      delete d.style;
+      delete d.rule;
+    } else {
+      d.style = style;
+      d.rule = rule === 'require' ? 'require' : 'encourage';
+    }
+    this.version++;
+  }
+
+  /**
+   * Which districts surround a point, as shares that add up to 1 (0 = no district).
+   * Blurred over `radius` metres, so a border fades over that distance instead of cutting.
+   */
+  blurAt(x: number, z: number, radius = 64): Map<number, number> {
+    const out = new Map<number, number>();
+    const cx = Math.floor(x / GRID_CELL), cz = Math.floor(z / GRID_CELL);
+    const k = Math.ceil(radius / GRID_CELL);
+    let total = 0;
+    for (let iz = cz - k; iz <= cz + k; iz++) {
+      for (let ix = cx - k; ix <= cx + k; ix++) {
+        if (ix < 0 || iz < 0 || ix >= GRID_RES || iz >= GRID_RES) continue;
+        const w = 1 - Math.hypot((ix + 0.5) * GRID_CELL - x, (iz + 0.5) * GRID_CELL - z) / radius;
+        if (w <= 0) continue;
+        const id = this.grid[iz * GRID_RES + ix];
+        out.set(id, (out.get(id) ?? 0) + w);
+        total += w;
+      }
+    }
+    for (const [id, v] of out) out.set(id, v / total);
+    return out;
+  }
+
+  /** Whether any district has a style guideline. */
+  get hasGuidelines(): boolean {
+    for (const d of this.list.values()) if (d.style !== undefined) return true;
+    return false;
   }
 
   /** Centroid of each district's painted cells (for labels). */

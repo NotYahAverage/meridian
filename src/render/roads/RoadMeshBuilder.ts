@@ -1,4 +1,4 @@
-import { type PolyPoint, type Polyline, lineIntersect, pointAt } from '../../core/geom2d';
+import { type PolyPoint, type Polyline, lineIntersect, pointAt, projectOnPolyline } from '../../core/geom2d';
 import type { NodeLayout, RoadLayout } from '../../sim/roads/RoadLayout';
 import type { RoadNetwork, RoadSegment } from '../../sim/roads/RoadNetwork';
 import { nodeLift, raisedLift } from '../../sim/roads/Overpass';
@@ -428,6 +428,7 @@ export function buildNode(out: RoadGeo, nodeId: number, net: RoadNetwork, layout
   nodeLiftNow = nodeLift(net, nodeId);
   if (lay.kind === 'end') buildEndCap(out, lay, net, terrain);
   else if (lay.kind === 'junction') buildJunction(out, lay, node.x, node.z, net, layout, terrain, signalled);
+  else if (lay.kind === 'merge') buildMerge(out, lay, net, terrain);
   nodeLiftNow = 0;
 }
 
@@ -571,6 +572,55 @@ function buildJunction(out: RoadGeo, lay: NodeLayout, cx: number, cz: number, ne
         out.props.push({ kind: 'walksignal', x: px, y: py, z: pz, rot: prot });
         out.walkSignals.push({ nodeId: lay.nodeId, segId: a.segId, x: px, y: py, z: pz, rot: prot });
       }
+    }
+  }
+}
+
+/**
+ * Paves the wedge between a highway and each ramp that leaves or joins it: it widens
+ * from nothing at the node to the whole ramp where the ramp's own ribbon starts.
+ */
+function buildMerge(out: RoadGeo, lay: NodeLayout, net: RoadNetwork, terrain: Terrain): void {
+  const segs = lay.arms.map((a) => net.getSegment(a.segId));
+  const main = segs.filter((s) => s.type !== 'ramp');
+  const p: PolyPoint = { x: 0, z: 0, tx: 0, tz: 0, i: 0 };
+  const q: PolyPoint = { x: 0, z: 0, tx: 0, tz: 0, i: 0 };
+  const proj = { s: 0, dist: 0, x: 0, z: 0, side: 1 };
+  for (const arm of lay.arms) {
+    const seg = net.getSegment(arm.segId);
+    if (seg.type !== 'ramp') continue;
+    const half = ROAD_TYPES.ramp.asphaltHalf;
+    const steps = Math.max(1, Math.ceil(arm.trim / 4));
+    const base = out.vertexCount;
+    let flip = false;
+    for (let k = 0; k <= steps; k++) {
+      const s = (arm.trim * k) / steps;
+      pointAt(seg.poly, arm.atA ? s : seg.length - s, p);
+      // The nearest point of the highway, and the way from it out to the ramp.
+      let on = main[0], best = Infinity;
+      for (const m of main) {
+        const d = projectOnPolyline(m.poly, p.x, p.z, proj).dist;
+        if (d < best) [best, on] = [d, m];
+      }
+      pointAt(on.poly, projectOnPolyline(on.poly, p.x, p.z, proj).s, q);
+      // Which side of the highway the ramp is on, taken from its far end so it holds at the node.
+      const far = pointAt(seg.poly, arm.atA ? arm.trim : seg.length - arm.trim, { x: 0, z: 0, tx: 0, tz: 0, i: 0 });
+      const sd = (far.x - q.x) * -q.tz + (far.z - q.z) * q.tx >= 0 ? 1 : -1;
+      const nx = -q.tz * sd, nz = q.tx * sd;
+      const edge = ROAD_TYPES[on.type].asphaltHalf;
+      const inner = edge - 0.2;
+      const outer = Math.max(edge, (p.x - q.x) * nx + (p.z - q.z) * nz + half);
+      // Wind the triangles to face up, whichever way round the ramp runs.
+      if (k === 0) flip = (arm.dx * q.tx + arm.dz * q.tz) * sd < 0;
+      for (const u of [inner, outer]) {
+        const x = q.x + nx * u, z = q.z + nz * u;
+        out.vert(x, hAt(terrain, x, z) + 0.005, z, 0, 1, 0, 0, 0, SURF.junction, 0, 0, 0, -1);
+      }
+    }
+    for (let k = 0; k < steps; k++) {
+      const a = base + k * 2, b = a + 1, c = a + 2, d = a + 3;
+      if (flip) out.idx.push(a, c, b, b, c, d);
+      else out.idx.push(a, b, c, b, d, c);
     }
   }
 }

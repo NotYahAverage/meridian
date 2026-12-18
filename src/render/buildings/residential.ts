@@ -2,6 +2,7 @@ import { VM } from '../../sim/traffic/Vehicles';
 import { type Mat, P, mixRGB, shade } from './BuildingKit';
 import { PAL, awning, balcony, canopy, cornice, door, flatRoof, mat, outline, parapet, piers, rgb, roofscape } from './architecture';
 import { CAR_COLORS, CONC, GRASS, type Gen, PAVE, bushes, fence, parking, trees } from './lot';
+import { DRIVE_STRIP, REAR_DEPTH, curbCut, driveSide, sideDriveX } from './site';
 
 /**
  * Homes, from detached houses to residential towers. Each design is built
@@ -103,12 +104,12 @@ export const house: Gen = (g, b, r) => {
     g.box(gx0, gz0, gx1, gz1, 0, 2.9, mat(wall, brick ? P.BRICK : rendered ? P.TRIM : P.SIDING, s, 30, 30), null, { sides: [true, side > 0, true, side < 0] });
     door(g, (gx0 + gx1) / 2, gz0, 0.05, 2.9, 2.2, mat(shade(rgb(trimHex === 0x3b3c3e ? 0xd8d4cc : trimHex), 0.95), P.DOOR, s), trim);
     g.gable(gx0, gz0, gx1, gz1, 2.9, 1.2, false, roofM, mat(wall, P.TRIM, s), 0.3);
-    g.ground(gx0 + 0.3, 0, gx1 - 0.3, gz0, CONC(s), 0.05);
+    curbCut(g, (gx0 + gx1) / 2, g.sidewalk, s, gz0, gx1 - gx0 - 0.6, CONC(s));
     if (r.chance(0.55)) g.prop({ kind: 'car', x: (gx0 + gx1) / 2, y: 0.05, z: gz0 * 0.45, rot: Math.PI / 2, variant: r.pick([VM.sedan, VM.suv, VM.hatchback]), color: r.pick(CAR_COLORS) });
     else g.prop({ kind: 'driveway', x: (gx0 + gx1) / 2, y: 0.05, z: gz0 * 0.45, rot: Math.PI / 2 });
   } else {
     const dx = side > 0 ? x1 + 0.8 : x0 - 3.6;
-    g.ground(dx, 0, dx + 2.8, z0 + 4, CONC(s), 0.05);
+    curbCut(g, dx + 1.4, g.sidewalk, s, z0 + 4, 2.8, CONC(s));
     if (r.chance(0.5)) g.prop({ kind: 'car', x: dx + 1.4, y: 0.05, z: 3.2, rot: Math.PI / 2, variant: r.pick([VM.sedan, VM.hatchback]), color: r.pick(CAR_COLORS) });
     else g.prop({ kind: 'driveway', x: dx + 1.4, y: 0.05, z: 3.2, rot: Math.PI / 2 });
   }
@@ -169,8 +170,8 @@ export const townhouse: Gen = (g, b, r) => {
     if (i < n - 1 && heights[i + 1] < h) g.wall(x1, zb + bd, x1, zb, heights[i + 1], h, party);
     if (flat) {
       g.flat(x0, zb, x1, zb + bd, h, mat(rgb(0x7f7b74), P.ROOF_FLAT, s));
-      // Front upstand with a cornice; party walls rise between neighbours.
-      g.box(x0, zb, x1, zb + 0.3, h, h + 0.8, mat(col, P.TRIM, s), trim, { sides: [true, i === n - 1, true, i === 0] });
+      // An upstand all round each house (so party walls rise between neighbours), with a cornice to the street.
+      parapet(g, x0, zb, x1, zb + bd, h, 0.7, mat(col, P.TRIM, s), trim);
       cornice(g, x0, zb, x1, zb + bd, h + 0.8, 1.1, trim, [true, false, false, false]);
     } else {
       g.gable(x0, zb, x1, zb + bd, h, 2.6, true, mat(roof, P.ROOF_TILE, s), mat(col, pat, s, 25, bd), 0.0);
@@ -224,10 +225,13 @@ function apartmentBlock(g: Parameters<Gen>[0], b: Parameters<Gen>[1], r: Paramet
   const s = b.seed & 127;
   g.ground(-w / 2, 0, w / 2, d, GRASS(s), 0.03);
   const setback = r.range(3.5, 6);
-  const rearPark = d > 30 ? r.range(8, 12) : 0;
-  const bw = w - r.range(3, 6);
-  const bd = Math.max(10, d - setback - rearPark - 2);
-  const x0 = -bw / 2, x1 = bw / 2, z0 = setback, z1 = setback + bd;
+  // A deep lot gives up a side strip for a drive to a proper rear car park (one row and its aisle need REAR_DEPTH).
+  const deep = d >= 34 && w - DRIVE_STRIP >= 22;
+  const dv = deep ? driveSide(g, r) : 0;
+  const rearPark = deep ? REAR_DEPTH : d > 30 ? r.range(8, 12) : 0;
+  const bw = deep ? w - DRIVE_STRIP - 1 : w - r.range(3, 6);
+  const bd = Math.max(10, d - setback - rearPark - (deep ? 0.5 : 2));
+  const x0 = deep ? (dv < 0 ? -w / 2 + 0.5 + DRIVE_STRIP : -w / 2 + 0.5) : -bw / 2, x1 = x0 + bw, z0 = setback, z1 = setback + bd;
   const fh = 3.05;
   const floors = Math.max(3, b.floors);
   const fam: Family = r.pick(tall ? ['brick', 'render', 'panel', 'panel', 'mixed'] : ['brick', 'brick', 'render', 'panel', 'mixed']);
@@ -247,7 +251,7 @@ function apartmentBlock(g: Parameters<Gen>[0], b: Parameters<Gen>[1], r: Paramet
   const bodyFloors = recessTop ? floors - 1 : floors;
   const h = gh + (bodyFloors - 1) * fh;
   // Massing.
-  const form = bd > 16 && r.chance(tall ? 0.25 : 0.35) ? 'L' : bw > 26 && r.chance(0.3) ? 'stepped' : 'slab';
+  const form = bd > 16 && !deep && r.chance(tall ? 0.25 : 0.35) ? 'L' : bw > 26 && r.chance(0.3) ? 'stepped' : 'slab';
   const masses: [number, number, number, number, number][] = [];
   if (form === 'L') {
     masses.push([x0, z0, x1, z0 + bd * 0.5, h]);
@@ -325,7 +329,8 @@ function apartmentBlock(g: Parameters<Gen>[0], b: Parameters<Gen>[1], r: Paramet
   door(g, ex, mz0, 0.05, 1.8, 2.5, mat(rgb(0x3a3f44), P.GLASS, s, 2.5, 0.9), trim);
   canopy(g, ex - 1.9, ex + 1.9, mz0, 2.95, 1.6, 0.22, mat(rgb(0x45494d), P.METAL, s));
   g.ground(ex - 1.3, 0, ex + 1.3, mz0 - 1.6, PAVE(s), 0.045);
-  if (rearPark > 0 && form !== 'L') parking(g, r, -w / 2 + 1, d - rearPark + 0.5, w / 2 - 1, d - 0.5, 0.65, s);
+  if (deep) parking(g, r, -w / 2 + 0.5, d - rearPark + 0.5, w / 2 - 0.5, d - 0.2, 0.65, s, sideDriveX(w, dv as -1 | 1));
+  else if (rearPark > 0 && form !== 'L') parking(g, r, -w / 2 + 1, d - rearPark + 0.5, w / 2 - 1, d - 0.5, 0.65, s);
   if (form === 'L') parking(g, r, x0 + bw * 0.45 + 2, z0 + bd * 0.5 + 2, x1, z1, 0.6, s);
   trees(g, r, r.int(2, 4), -w / 2 + 1.5, 1, w / 2 - 1.5, setback - 1.5, [ex - 2, 0, ex + 2, setback], 0.85);
   bushes(g, r, Math.floor(bw / 3), x0 + 1, x1 - 1, z0 - 0.7);

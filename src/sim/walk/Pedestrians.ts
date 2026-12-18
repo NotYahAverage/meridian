@@ -1,3 +1,5 @@
+import { pointInOBB } from '../../core/geom2d';
+import { lotOBB } from '../buildings/Buildings';
 import { localToWorld } from '../../core/geom2d';
 import { Rng } from '../../core/rng';
 import type { Building } from '../buildings/Buildings';
@@ -8,7 +10,7 @@ import { ROAD_TYPES } from '../roads/RoadTypes';
 import { SERVICE_BY_ID } from '../services/ServiceTypes';
 import { WalkLight } from '../traffic/Signals';
 import { timeOfDayFactor } from '../traffic/TripGenerator';
-import { Purpose } from '../traffic/Vehicles';
+import { Purpose, rayHit, VEHICLE_LENGTH } from '../traffic/Vehicles';
 import { BuildingState, Zone, isResidential, zoneBase } from '../types';
 import { WalkEdge, type WalkLocation, type WalkRoute } from './WalkNetwork';
 
@@ -602,7 +604,8 @@ export class Pedestrians {
     if (grounds) {
       const g = { x: 0, z: 0 };
       localToWorld(to, this.rng.range(-0.65, 0.65) * to.hw, this.rng.range(-0.5, 0.65) * to.hd, g);
-      this.builder.to(g.x, g.z, SEG.grounds, 0.6);
+      // An irregular park: stay on the door's path if the spot picked is outside its boundary.
+      if (!to.outline || pointInOBB(lotOBB(to), g.x, g.z)) this.builder.to(g.x, g.z, SEG.grounds, 0.6);
     }
     return this.done();
   }
@@ -1051,6 +1054,8 @@ export class Pedestrians {
     const k = p.kind[s];
     // At the lights: on the walking figure, and not while a car is still standing on the crossing (finishing its turn).
     if (k === SEG.signal) return this.city.signals.walkLight(p.node[s], p.seg[s]) === WalkLight.Walk && !this.vehicleOn(p.pts[s * 2], p.pts[s * 2 + 1], p.pts[s * 2 + 2], p.pts[s * 2 + 3]);
+    // A zebra: never step out in front of a car that's reaching it, however patient we've run out of being.
+    if (k === SEG.zebra && this.vehicleOn(p.pts[s * 2], p.pts[s * 2 + 1], p.pts[s * 2 + 2], p.pts[s * 2 + 3])) return false;
     // No lights: look both ways for a gap.
     const mx = (p.pts[s * 2] + p.pts[s * 2 + 2]) / 2, mz = (p.pts[s * 2 + 1] + p.pts[s * 2 + 3]) / 2;
     const impatient = this.waited[i] > 14;
@@ -1061,17 +1066,20 @@ export class Pedestrians {
     return !this.trafficAt(mx, mz, k === SEG.zebra ? 22 : 32, impatient ? 1.6 : k === SEG.zebra ? 3.2 : 4.5);
   }
 
-  /** Is a vehicle on the crossing from (ax, az) to (bx, bz) (within a couple of metres of it)? */
+  /** Is a vehicle on the crossing from (ax, az) to (bx, bz), or about to drive over it? */
   private vehicleOn(ax: number, az: number, bx: number, bz: number): boolean {
     const v = this.city.vehicles;
     const g = this.vgrid;
     const ex = bx - ax, ez = bz - az, l2 = ex * ex + ez * ez || 1;
-    const x0 = Math.min(ax, bx) - 4, x1 = Math.max(ax, bx) + 4, z0 = Math.min(az, bz) - 4, z1 = Math.max(az, bz) + 4;
+    const x0 = Math.min(ax, bx) - 16, x1 = Math.max(ax, bx) + 16, z0 = Math.min(az, bz) - 16, z1 = Math.max(az, bz) + 16;
     for (let cz = Math.max(0, Math.floor((z0 - g.oz) / g.cell)); cz <= Math.min(g.size - 1, Math.floor((z1 - g.oz) / g.cell)); cz++) {
       for (let cx = Math.max(0, Math.floor((x0 - g.ox) / g.cell)); cx <= Math.min(g.size - 1, Math.floor((x1 - g.ox) / g.cell)); cx++) {
         for (let j = g.head[cz * g.size + cx]; j >= 0; j = g.next[j]) {
           const t = Math.max(0, Math.min(1, ((v.x[j] - ax) * ex + (v.z[j] - az) * ez) / l2));
           if (Math.hypot(v.x[j] - (ax + ex * t), v.z[j] - (az + ez * t)) < 2.4) return true;
+          // Its nose is over the line, or will be before it could pull up.
+          const hit = rayHit(Math.cos(v.heading[j]), Math.sin(v.heading[j]), ax - v.x[j], az - v.z[j], bx - v.x[j], bz - v.z[j]);
+          if (hit >= 0 && hit < VEHICLE_LENGTH[v.model[j]] / 2 + v.speed[j] * 1.5) return true;
         }
       }
     }
@@ -1131,7 +1139,7 @@ export class Pedestrians {
             // Coming the other way: both keep right.
             goal = this.lat[i] + (side > 0.1 ? -0.5 : 0.5);
             // Sometimes neighbours stop for a word.
-            if (ahead < 1.4 && this.chatCool[i] <= 0 && this.chatCool[j] <= 0 && sj === PedState.Walk && chatty(this.errand[i]) && chatty(this.errand[j]) && this.rng.next() < 0.05) {
+            if (ahead < 1.4 && this.paths[i]?.kind[this.seg[i]] === SEG.walk && this.paths[j]?.kind[this.seg[j]] === SEG.walk && this.chatCool[i] <= 0 && this.chatCool[j] <= 0 && sj === PedState.Walk && chatty(this.errand[i]) && chatty(this.errand[j]) && this.rng.next() < 0.05) {
               this.startChat(i, j);
               return 0;
             }

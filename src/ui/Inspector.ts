@@ -174,7 +174,7 @@ export class Inspector {
     if (this.timer > 0) return;
     this.timer = 0.5;
     // Don't rebuild under the cursor (keeps buttons clickable).
-    if (this.el.matches(':hover')) return;
+    if (this.el.matches(':hover') || (document.activeElement instanceof HTMLSelectElement && this.el.contains(document.activeElement))) return;
     this.render();
   }
 
@@ -346,8 +346,20 @@ export class Inspector {
         body.append(h('div', { class: 'kv' }, h('span', null, 'Land value'), meter(b.landValue, 'var(--accent)')));
         if (b.state === BuildingState.Active) body.append(kv('Tax revenue', `${formatMoney(city.economy.buildingTax(b, city.landValue.at(b.cx, b.cz)))}/month`));
         body.append(kv('Pollution', formatPct(city.landValue.pollutionAt(b.cx, b.cz))), kv('Floors', `${b.floors}`), kv('Age', `${b.age} days`));
-        const style = !trial && b.movement ? city.design.style(b.movement) : undefined;
-        if (style) body.append(h('div', { class: 'kv' }, h('span', null, 'Style'), h('button', { class: 'rs-link', onclick: () => this.game.ui.studio.open({ tab: 'styles' }) }, style.name)));
+        if (city.style.canDress(b)) {
+          const pick = h('select', { class: 'select', 'aria-label': 'Building style' }, ...city.style.movements.map((m) => h('option', { value: String(m.id), selected: m.id === b.movement }, m.name))) as HTMLSelectElement;
+          pick.onchange = () => {
+            city.style.dress(b.id, Number(pick.value));
+            this.game.play('click');
+            pick.blur();
+            this.render();
+          };
+          body.append(h('div', { class: 'kv' }, h('span', null, 'Style'), pick));
+          body.append(h('div', { class: 'btn-row' },
+            h('button', { class: 'rs-link', onclick: () => this.game.ui.studio.open({ tab: 'styles' }) }, 'Edit styles'),
+            city.style.pinned.has(b.id) ? h('button', { class: 'rs-link', 'data-tip': 'It keeps this look until a style spreads to it', onclick: () => { city.style.release(b.id); this.render(); } }, 'Let the city restyle it') : null,
+          ));
+        }
         const local = b.district ? city.policies.localTo(b.district).filter((id) => !city.policies.has(id)) : [];
         if (local.length) body.append(kv('District policies', local.map((id) => POLICY_BY_ID.get(id)!.name).join(', ')));
         if (b.level < 3 && b.state === BuildingState.Active && !trial) {
@@ -367,7 +379,7 @@ export class Inspector {
         if (a) {
           body.append(h('div', { class: 'section-title' }, 'Experiment'), h('div', { class: 'insp-exp' }, a.plan.title));
           body.append(h('div', { class: 'kv' }, h('span', null, a.pending ? 'Waiting for a decision' : a.status), meter(a.progress, 'var(--accent)')));
-        } else body.append(h('div', { class: 'hint small' }, centre.offers.length ? `${centre.offers.length} experiments proposed. Open the research window to begin one.` : 'Proposals arrive once the centre is open and has spare power.'));
+        } else body.append(h('div', { class: 'hint small' }, centre.offers.length ? `${centre.offers.length} experiments ready to start.` : 'Needs to be open with spare power.'));
         body.append(h('div', { class: 'btn-row' }, h('button', { class: `btn ${a?.pending ? 'primary' : ''}`, onclick: () => this.game.ui.research.open({ tab: 'centres', centreId: centre.id }) }, icon('flask', 14), a?.pending ? 'Decide…' : 'Lab work…')));
       } else if (st) {
         const status = city.coverage.status.get(b.id);
@@ -391,7 +403,7 @@ export class Inspector {
         if (st.kind === 'park') body.append(kv('Attractiveness', formatPct(st.attractiveness)));
         if (st.id === 'landfill') {
           body.append(h('div', { class: 'kv' }, h('span', null, 'Fill level'), meter(b.stock / LANDFILL_CAPACITY, b.stock > LANDFILL_CAPACITY * 0.85 ? 'var(--bad)' : 'var(--accent)')));
-          if (b.stock > LANDFILL_CAPACITY * 0.85) body.appendChild(h('div', { class: 'hint small' }, 'A full landfill stops taking garbage. Build another, or a Recycling Center: spare recycling capacity also works through old landfill waste.'));
+          if (b.stock > LANDFILL_CAPACITY * 0.85) body.appendChild(h('div', { class: 'hint small' }, 'Nearly full. Build another, or a Recycling Center.'));
         }
         if (st.kind === 'garbage') body.append(kv('Processing', `${formatInt(st.capacity)} units/day`));
         if (st.kind === 'power' && st.output) body.append(kv('Output', `${Math.round(st.output * city.research.outputScale(st) * 10) / 10} MW`));
@@ -402,7 +414,7 @@ export class Inspector {
           for (const l of lines) {
             body.append(h('div', { class: 'kv' }, h('span', null, h('i', { class: 'swatch', style: `background:#${l.color.toString(16).padStart(6, '0')}` }), ` ${l.name}`), h('b', null, l.problem ? metroProblemText(l.problem) : `${formatInt(l.ridersPerDay)} riders/day`)));
           }
-          if (!lines.length) body.appendChild(h('div', { class: 'hint small' }, 'Use the Metro Line tool to join this station to others.'));
+          if (!lines.length) body.appendChild(h('div', { class: 'hint small' }, 'No line yet: use the Metro Line tool.'));
         }
         if (st.kind === 'water' || st.kind === 'sewage') body.append(kv('Capacity', `${formatInt(st.output)} m³/day`));
         if (st.tourism) body.append(kv('Tourism', `${formatMoney(st.tourism * (0.4 + 0.6 * Math.min(1, city.stats.happiness / 100)))}/month`));
@@ -453,7 +465,7 @@ export class Inspector {
             h('b', null, l.problem ? lineProblemText(l.problem) : `${formatInt(l.ridersPerDay)} riders/day`)),
         );
       }
-      if (!lines.length) body.appendChild(h('div', { class: 'hint small' }, 'Use the Bus Line tool to add this stop to a line.'));
+      if (!lines.length) body.appendChild(h('div', { class: 'hint small' }, 'No line yet: use the Bus Line tool.'));
       body.appendChild(
         h('div', { class: 'btn-row' },
           h('button', { class: 'btn', onclick: () => this.game.ui.openPanel('transit') }, icon('line', 14), 'Lines…'),

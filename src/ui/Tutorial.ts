@@ -148,7 +148,7 @@ export const CHAPTERS: Chapter[] = [
         done: (g) => Math.hypot(g.cam.goal.x - (g.ui.guide.mem.x ?? 0), g.cam.goal.z - (g.ui.guide.mem.z ?? 0)) > 60,
       },
       {
-        text: (g) => (g.settings.cameraStyle === 'free' ? 'Turn the view: right-drag, or press Q and E.' : 'Turn the view: middle-drag, or press Q and E.'),
+        text: (g) => (g.settings.cameraStyle === 'free' ? 'Turn the view: right-drag.' : `Turn the view: middle-drag, or hold ${g.keys.label('camRotateLeft')} or ${g.keys.label('camRotateRight')}.`),
         enter: (g, m) => { m.yaw = g.cam.goal.yaw; },
         done: (g) => Math.abs(g.cam.goal.yaw - (g.ui.guide.mem.yaw ?? 0)) > 0.5,
       },

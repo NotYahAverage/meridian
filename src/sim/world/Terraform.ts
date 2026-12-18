@@ -1,4 +1,5 @@
 import { base64ToBytes, bytesToBase64, rleDecode, rleEncode } from '../../core/encoding';
+import { shared } from '../shared';
 import { distanceToOBB } from '../../core/geom2d';
 import { clamp, lerp, smoothstep } from '../../core/math';
 import { lotOBB } from '../buildings/Buildings';
@@ -136,7 +137,7 @@ const q = (natural: number, v: number) => natural + Math.round((v - natural) * 1
  * Applies one dab of a terraforming brush (or, with `apply` false, prices it).
  * Ground under and right beside roads and buildings never moves.
  */
-export function terraform(city: City, s: TerraformStroke, apply = true): TerraformResult {
+function terraformNow(city: City, s: TerraformStroke, apply = true): TerraformResult {
   const t = city.terrain;
   const win = windowFor(s.x - s.radius, s.z - s.radius, s.x + s.radius, s.z + s.radius);
   if (win.w <= 0 || win.h <= 0) return { ok: false, volume: 0, cost: 0, locked: 1, error: 'Outside the map' };
@@ -413,3 +414,8 @@ export function loadTerrainEdits(city: City, edits: TerrainEdits | undefined): v
   t.waterVersion++;
 }
 
+const terraformShared = shared('terraform', terraformNow);
+/** A stroke that only asks for a price (apply = false) stays on this computer. */
+export function terraform(city: City, s: TerraformStroke, apply = true): TerraformResult {
+  return apply ? terraformShared(city, s, true) : terraformNow(city, s, false);
+}

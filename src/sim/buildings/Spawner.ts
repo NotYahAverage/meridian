@@ -1,4 +1,4 @@
-import { type OBB, type PolyPoint, obbBounds, obbIntersects, pointAt, projectOnPolyline } from '../../core/geom2d';
+import { type OBB, type PolyPoint, obbBounds, obbIntersects, pointAt, pointInPoly, projectOnPolyline } from '../../core/geom2d';
 import { clamp, lerp } from '../../core/math';
 import type { Rng } from '../../core/rng';
 import { ZONE_DEPTH } from '../constants';
@@ -18,6 +18,7 @@ export interface LotFrame {
   obb: OBB;
   /** Ground level of the lot (sidewalk height). */
   y: number;
+  outline?: number[];
 }
 
 /** Computes the lot box for a frontage of width `w` and depth `d` centred at arc length s. */
@@ -105,9 +106,19 @@ export class Spawner {
     const proj = { s: 0, dist: 0, x: 0, z: 0, side: 1 };
     const ca = Math.cos(o.angle), sa = Math.sin(o.angle);
     const samples: [number, number][] = [];
-    for (let u = -1; u <= 1.001; u += 0.5) {
-      for (let v = -1; v <= 1.001; v += 0.5) {
-        samples.push([o.cx + u * o.hw * ca - v * o.hd * sa, o.cz + u * o.hw * sa + v * o.hd * ca]);
+    if (o.poly) {
+      // Along the boundary and across the inside, finer than any road is wide.
+      const p = o.poly;
+      for (let i = 0, j = p.length - 2; i < p.length; j = i, i += 2) {
+        const n = Math.ceil(Math.hypot(p[i] - p[j], p[i + 1] - p[j + 1]) / 3);
+        for (let k = 0; k < n; k++) samples.push([p[j] + ((p[i] - p[j]) * k) / n, p[j + 1] + ((p[i + 1] - p[j + 1]) * k) / n]);
+      }
+      for (let x = minX + 3; x < maxX; x += 6) for (let z = minZ + 3; z < maxZ; z += 6) if (pointInPoly(p, x, z)) samples.push([x, z]);
+    } else {
+      for (let u = -1; u <= 1.001; u += 0.5) {
+        for (let v = -1; v <= 1.001; v += 0.5) {
+          samples.push([o.cx + u * o.hw * ca - v * o.hd * sa, o.cz + u * o.hw * sa + v * o.hd * ca]);
+        }
       }
     }
     for (const seg of this.net.segmentsIn(minX - 2, minZ - 2, maxX + 2, maxZ + 2)) {

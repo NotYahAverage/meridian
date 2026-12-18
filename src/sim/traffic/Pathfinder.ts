@@ -61,8 +61,40 @@ export class Pathfinder {
 
   constructor(private net: RoadNetwork, private layout: RoadLayout) {}
 
+  /** Added to a merge node's id for the state of heading the second way through it. */
+  private get second(): number {
+    return this.net.nextNodeId + 1;
+  }
+
+  /** The search state for arriving at `nodeId` along `segId`. */
+  private stateAt(nodeId: number, segId: number): number {
+    return this.layout.get(nodeId)?.merge?.get(segId)?.arrive === 2 ? nodeId + this.second : nodeId;
+  }
+
+  /** The road node of a search state. */
+  nodeOf(state: number): number {
+    return state >= this.second ? state - this.second : state;
+  }
+
+  /** Whether a route in this state may carry on along `segId` (no turning back where ramps meet a highway). */
+  private canLeave(state: number, segId: number): boolean {
+    const nodeId = this.nodeOf(state);
+    const m = this.layout.get(nodeId)?.merge?.get(segId);
+    return !m || m.leave === (state === nodeId ? 1 : 2);
+  }
+
+  /** In a tree, the cheapest state from which `segId` can be entered at `nodeId`, or -1 if none was reached. */
+  entry(tree: { cost: Float64Array; stamp: Uint32Array; gen: number }, nodeId: number, segId: number): number {
+    let best = -1;
+    for (const state of [nodeId, nodeId + this.second]) {
+      if (tree.stamp[state] !== tree.gen || !this.canLeave(state, segId)) continue;
+      if (best < 0 || tree.cost[state] < tree.cost[best]) best = state;
+    }
+    return best;
+  }
+
   private ensure(): void {
-    const n = this.net.nextNodeId + 1;
+    const n = this.second * 2;
     if (this.g.length >= n) return;
     const cap = Math.max(n, this.g.length * 2, 256);
     this.g = new Float64Array(cap);
@@ -190,8 +222,8 @@ export class Pathfinder {
     const goalB = net.getNode(ts.b);
     const gx = (goal.x + goalB.x) / 2;
     const gz = (goal.z + goalB.z) / 2;
-    const h = (nid: number) => {
-      const n = net.nodes.get(nid)!;
+    const h = (state: number) => {
+      const n = net.nodes.get(this.nodeOf(state))!;
       return Math.hypot(n.x - gx, n.z - gz) / MAX_SPEED;
     };
     const open = (nid: number, cost: number, pNode: number, pSeg: number) => {
@@ -203,8 +235,8 @@ export class Pathfinder {
       heap.push(nid, cost + h(nid));
     };
     // Starting: leave the origin segment toward either end (one-way roads only forward).
-    if (fs.oneway !== -1 && onlyDir !== -1) open(fs.b, this.segTime(fs, (fs.length - fromS) / Math.max(1, fs.length)) + this.approachDelay(fs, fs.b), -1, 0);
-    if (fs.oneway !== 1 && onlyDir !== 1) open(fs.a, this.segTime(fs, fromS / Math.max(1, fs.length)) + this.approachDelay(fs, fs.a), -2, 0);
+    if (fs.oneway !== -1 && onlyDir !== -1) open(this.stateAt(fs.b, fs.id), this.segTime(fs, (fs.length - fromS) / Math.max(1, fs.length)) + this.approachDelay(fs, fs.b), -1, 0);
+    if (fs.oneway !== 1 && onlyDir !== 1) open(this.stateAt(fs.a, fs.id), this.segTime(fs, fromS / Math.max(1, fs.length)) + this.approachDelay(fs, fs.a), -2, 0);
 
     const toA = ts.oneway === -1 ? Infinity : this.segTime(ts, toS / Math.max(1, ts.length));
     const toB = ts.oneway === 1 ? Infinity : this.segTime(ts, (ts.length - toS) / Math.max(1, ts.length));
@@ -220,24 +252,28 @@ export class Pathfinder {
       closed[nid] = this.gen;
       if (++iterations > 60000) break;
       const gc = g[nid];
-      if (nid === ts.a && gc + toA < bestCost) {
+      const at = this.nodeOf(nid);
+      if (at === ts.a && gc + toA < bestCost && this.canLeave(nid, ts.id)) {
         bestCost = gc + toA;
         bestEnd = nid;
         bestDir = 1;
       }
-      if (nid === ts.b && gc + toB < bestCost) {
+      if (at === ts.b && gc + toB < bestCost && this.canLeave(nid, ts.id)) {
         bestCost = gc + toB;
         bestEnd = nid;
         bestDir = -1;
       }
-      const node = net.nodes.get(nid)!;
+      const node = net.nodes.get(at)!;
       for (const sid of node.segs) {
-        if (sid === fs.id || sid === ts.id) continue;
+        // Never back down the road just driven (a merge's two states would otherwise allow it).
+        if (sid === fs.id || sid === ts.id || sid === this.parentSeg[nid]) continue;
         const seg = net.segments.get(sid)!;
-        if (seg.oneway !== 0 && !RoadNetwork.allows(seg, nid)) continue;
-        const other = seg.a === nid ? seg.b : seg.a;
+        if (seg.oneway !== 0 && !RoadNetwork.allows(seg, at)) continue;
+        if (!this.canLeave(nid, sid)) continue;
+        const end = seg.a === at ? seg.b : seg.a;
+        const other = this.stateAt(end, sid);
         if (closed[other] === this.gen) continue;
-        open(other, gc + this.segTime(seg) + this.approachDelay(seg, other), nid, sid);
+        open(other, gc + this.segTime(seg) + this.approachDelay(seg, end), nid, sid);
       }
     }
     if (bestEnd < 0) return null;
@@ -253,7 +289,7 @@ export class Pathfinder {
         break;
       }
       segs.push(this.parentSeg[cur]);
-      nodes.push(p);
+      nodes.push(this.nodeOf(p));
       cur = p;
     }
     nodes.reverse();
@@ -285,28 +321,30 @@ export class Pathfinder {
     const net = this.net;
     const gr = this.graph;
     if (gr && gr.net === net.version && gr.layout === this.layout.version) return gr;
-    const n = net.nextNodeId + 1;
+    const n = this.second * 2;
     const start = new Int32Array(n + 1);
-    for (const node of net.nodes.values()) {
-      for (const sid of node.segs) {
-        const seg = net.segments.get(sid);
-        if (seg && (seg.oneway === 0 || RoadNetwork.allows(seg, node.id))) start[node.id + 1]++;
+    const eachEdge = (fn: (state: number, seg: RoadSegment, nodeId: number) => void) => {
+      for (const node of net.nodes.values()) {
+        const states = this.layout.get(node.id)?.merge ? [node.id, node.id + this.second] : [node.id];
+        for (const state of states) {
+          for (const sid of node.segs) {
+            const seg = net.segments.get(sid);
+            if (seg && (seg.oneway === 0 || RoadNetwork.allows(seg, node.id)) && this.canLeave(state, sid)) fn(state, seg, node.id);
+          }
+        }
       }
-    }
+    };
+    eachEdge((state) => start[state + 1]++);
     for (let i = 0; i < n; i++) start[i + 1] += start[i];
     const m = start[n];
     const to = new Int32Array(m), seg = new Int32Array(m), base = new Float64Array(m);
     const fill = start.slice(0, n);
-    for (const node of net.nodes.values()) {
-      for (const sid of node.segs) {
-        const s = net.segments.get(sid);
-        if (!s || !(s.oneway === 0 || RoadNetwork.allows(s, node.id))) continue;
-        const e = fill[node.id]++;
-        to[e] = s.a === node.id ? s.b : s.a;
-        seg[e] = sid;
-        base[e] = s.length / ROAD_TYPES[s.type].speed;
-      }
-    }
+    eachEdge((state, s, nodeId) => {
+      const e = fill[state]++;
+      to[e] = this.stateAt(s.a === nodeId ? s.b : s.a, s.id);
+      seg[e] = s.id;
+      base[e] = s.length / ROAD_TYPES[s.type].speed;
+    });
     this.graph = { net: net.version, layout: this.layout.version, start, to, seg, base };
     this.costsFresh = false;
     return this.graph;
@@ -322,7 +360,7 @@ export class Pathfinder {
       let k = mult.get(sid);
       if (k === undefined) mult.set(sid, (k = this.congestion(sid)));
       // Driving the segment, then getting through the junction at its far end.
-      this.edgeCost[e] = gr.base[e] * k + this.approachDelay(this.net.segments.get(sid)!, gr.to[e]);
+      this.edgeCost[e] = gr.base[e] * k + this.approachDelay(this.net.segments.get(sid)!, this.nodeOf(gr.to[e]));
     }
     this.costsFresh = true;
   }
@@ -363,8 +401,8 @@ export class Pathfinder {
       parentSeg[nid] = pSeg;
       heap.push(nid, cost);
     };
-    if (fs.oneway !== -1) open(fs.b, this.segTime(fs, (fs.length - from.s) / Math.max(1, fs.length)) + this.approachDelay(fs, fs.b), -1, fs.id);
-    if (fs.oneway !== 1) open(fs.a, this.segTime(fs, from.s / Math.max(1, fs.length)) + this.approachDelay(fs, fs.a), -2, fs.id);
+    if (fs.oneway !== -1) open(this.stateAt(fs.b, fs.id), this.segTime(fs, (fs.length - from.s) / Math.max(1, fs.length)) + this.approachDelay(fs, fs.b), -1, fs.id);
+    if (fs.oneway !== 1) open(this.stateAt(fs.a, fs.id), this.segTime(fs, from.s / Math.max(1, fs.length)) + this.approachDelay(fs, fs.a), -2, fs.id);
     while (heap.size) {
       const nid = heap.pop();
       if (closed[nid] === gen) continue;
@@ -372,7 +410,7 @@ export class Pathfinder {
       const gc = g[nid];
       for (let e = start[nid], end = start[nid + 1]; e < end; e++) {
         const other = to[e];
-        if (closed[other] === gen) continue;
+        if (closed[other] === gen || seg[e] === parentSeg[nid]) continue;
         const c = gc + ec[e];
         if (stamp[other] === gen && g[other] <= c) continue;
         stamp[other] = gen;

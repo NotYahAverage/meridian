@@ -62,8 +62,8 @@ export class PrototypeTool extends Tool {
     this.game.select({ kind: 'building', id: b.id });
   }
 
-  onKey(code: string): boolean {
-    if (this.game.keys.matches('flip', code)) {
+  onKey(code: string, e?: KeyboardEvent): boolean {
+    if (this.pressed('flip', code, e)) {
       this.flip = !this.flip;
       if (this.hover) this.onMove(this.hover, { x: 0, y: 0, ndc: null as unknown as THREE.Vector2, shift: false, ctrl: false, alt: false, down: false });
       return true;
@@ -81,7 +81,7 @@ export class PrototypeTool extends Tool {
     if (spec) lines.push(spec.households ? `${formatInt(spec.households)} home${spec.households > 1 ? 's' : ''}${spec.jobs ? ` · ${formatInt(spec.jobs)} jobs` : ''}` : `${formatInt(spec.jobs)} jobs`);
     lines.push(`Tested for ${c.ambition} month${c.ambition > 1 ? 's' : ''} once built`);
     if (pv?.conflicts.length) lines.push(`Replaces ${pv.conflicts.length} building${pv.conflicts.length > 1 ? 's' : ''}`);
-    lines.push('R to flip side of street · Esc to cancel');
+    lines.push(`${this.game.keys.label('flip')} to flip side of street · Esc to cancel`);
     return { title: sk.name, lines, error: pv && !pv.valid ? pv.error : undefined, good: pv?.valid };
   }
 }

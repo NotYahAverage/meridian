@@ -380,9 +380,9 @@ void applyPattern(inout vec3 col, vec3 base, float isWall) {
     b_rough = 0.55;
   } else if (pid == ${p('PARKING')}) {
     col = base * (0.85 + 0.15 * n + 0.08 * nf);
-    float zz = mod(f.y - fh, 16.4);
-    float inRow = step(zz, 5.2) + step(11.2, zz);
-    float u = fract((f.x - bay) / 2.6);
+    float zz = mod(f.y - fh, 18.3);
+    float inRow = step(zz, 5.5) + step(12.8, zz);
+    float u = fract((f.x - bay) / 2.7);
     float line = (1.0 - band(0.035, 1.0, u)) * inRow;
     // Oil stains in the middle of each stall.
     float stall = smoothstep(0.35, 0.0, abs(u - 0.5)) * inRow;
@@ -559,6 +559,8 @@ void applyPattern(inout vec3 col, vec3 base, float isWall) {
     // Warm or cool bulbs, brighter near the ceiling; curtains glow softly.
     float temp = m_hash12(cell.yx + bseed);
     vec3 bulb = mix(lightCol, vec3(1.0, 0.86, 0.66), step(0.7, temp) * 0.6) * (0.6 + 0.7 * temp);
+    // A movement's frames set its light: charcoal and white frames burn cooler, bronze warmer.
+    if (styled) bulb *= ftone > 1.5 && ftone < 2.5 ? vec3(0.9, 0.97, 1.08) : ftone > 2.5 ? vec3(1.08, 0.96, 0.84) : vec3(1.0);
     float ceiling = 0.75 + 0.45 * smoothstep(0.2, 1.0, wy);
     float glow = curtainWall ? 0.42 : mix(1.15, 0.7, drape);
     b_emis += gl * on * night * bulb * glow * ceiling;

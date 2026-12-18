@@ -111,6 +111,21 @@ describe('styles from adopted designs', () => {
     expect(city.design.buildsKind(st.id, 'house')).toBe(false);
   });
 
+  it('a building the player dressed is left alone when a style spreads', () => {
+    const city = town();
+    const sp = city.terrain.spawn;
+    fillZone(city, sp.endX + 50, sp.endZ + 40, Zone.ResLow);
+    fillZone(city, sp.endX + 150, sp.endZ + 40, Zone.ResLow);
+    fastForward(city, 24 * 60);
+    const { trial } = tested(city, 'white timber row houses with a green roof');
+    const mine = [...city.buildings.all.values()].filter((b) => city.style.canDress(b));
+    expect(mine.length).toBeGreaterThan(0);
+    for (const b of mine) city.style.dress(b.id, 0);
+    city.design.adopt(trial.id);
+    fastForward(city, 24 * 30 * 4);
+    for (const b of mine) expect(b.movement).toBe(0);
+  });
+
   it('a refined design is a revision: tested for less, and judged on whether complaints were answered', () => {
     const city = town();
     const first = tested(city, 'a 20-storey raw concrete tower');

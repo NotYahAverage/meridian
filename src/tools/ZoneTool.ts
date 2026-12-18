@@ -113,13 +113,13 @@ export class ZoneTool extends Tool {
     this.lastPaint = null;
   }
 
-  onKey(code: string): boolean {
-    if (this.game.keys.matches('brushSmaller', code)) {
+  onKey(code: string, e?: KeyboardEvent): boolean {
+    if (this.pressed('brushSmaller', code, e)) {
       this.radius = Math.max(4, this.radius - 4);
       this.updateBrush();
       return true;
     }
-    if (this.game.keys.matches('brushBigger', code)) {
+    if (this.pressed('brushBigger', code, e)) {
       this.radius = Math.min(64, this.radius + 4);
       this.updateBrush();
       return true;
@@ -137,6 +137,6 @@ export class ZoneTool extends Tool {
   label(): CursorLabel | null {
     const name = this.zone === Zone.None ? 'Remove zoning' : ZONE_INFO[this.zone].name;
     if (this.mode === 'fill') return { title: name, lines: ['Click near a street to zone that side'] };
-    return { title: name, lines: [`Brush ${this.radius * 2} m · [ ] to resize`] };
+    return { title: name, lines: [`Brush ${this.radius * 2} m · ${this.game.keys.label('brushSmaller')} ${this.game.keys.label('brushBigger')} to resize`] };
   }
 }

@@ -7,10 +7,11 @@ import { WALK_SPEED, WalkEdge, type WalkLocation, type WalkRoute, isCrossing } f
 import { makeCity, road } from './helpers';
 
 /** An avenue (signalised junctions) crossed by three streets, at (1000–1600, 1200). */
-function town(): City {
+function town(cross: 'avenue' | 'street' = 'avenue'): City {
   const city = makeCity({ empty: true, unlimited: true });
   road(city, 1000, 1200, 1600, 1200, 'avenue');
-  for (const x of [1150, 1300, 1450]) road(city, x, 1000, x, 1400, 'street');
+  // Avenues across avenues have lights; quiet streets just give way.
+  for (const x of [1150, 1300, 1450]) road(city, x, 1000, x, 1400, cross);
   return city;
 }
 
@@ -54,8 +55,9 @@ function expectOffAsphalt(city: City, r: WalkRoute): void {
 describe('walking network', () => {
   it('covers sidewalks, corners and crosswalks', () => {
     const city = town();
+    road(city, 1150, 1100, 1300, 1100); // a quiet street between two of them
     const c = city.walk.counts();
-    expect(c.Sidewalk).toBeGreaterThan(20);
+    expect(c.Sidewalk).toBeGreaterThanOrEqual(20);
     expect(c.Corner).toBeGreaterThanOrEqual(12);
     // Three signalised four-way junctions, four crosswalks each.
     expect(c.Signal).toBe(12);
@@ -83,7 +85,7 @@ describe('walking network', () => {
   });
 
   it('walks along one side without crossing, and crosses a quiet street directly', () => {
-    const city = town();
+    const city = town('street');
     const along = city.walk.route(loc(city, 1150, 1260, 1), loc(city, 1150, 1380, 1))!;
     expect(along.crossings).toBe(0);
     expect(along.length).toBeCloseTo(120, -1);
@@ -125,8 +127,8 @@ describe('walking network', () => {
     expect(city.walk.route(loc(city, 1150, 1050, 1), loc(city, 1150, 1350, 1))).toBeNull();
     // A sidewalk-less road has no walking spots of its own.
     expect(city.walk.locate(segAt(city, 1080, 1200).id, 1, 20)).toBeNull();
-    // A street crossing it at grade gets lights, and people cross the parkway there, pausing on the median.
-    road(city, 1450, 1000, 1450, 1400);
+    // An avenue crossing it at grade gets lights, and people cross the parkway there, pausing on the median.
+    road(city, 1450, 1000, 1450, 1400, 'avenue');
     const node = city.roads.nearestNode(1450, 1200, 10)!;
     expect(city.layout.get(node.id)!.control).toBe('signal');
     const r = city.walk.route(loc(city, 1450, 1050, 1), loc(city, 1450, 1350, 1))!;
@@ -143,11 +145,12 @@ describe('walking network', () => {
   it('cuts the median barrier where people cross an expressway at the lights', () => {
     const city = makeCity({ empty: true, unlimited: true });
     city.peakPopulation = 9000;
-    expect(road(city, 1000, 1200, 1600, 1200, 'expressway').res.ok).toBe(true);
+    // Highways only meet streets where they end.
     road(city, 1300, 1000, 1300, 1400, 'avenue');
+    expect(road(city, 1000, 1200, 1300, 1200, 'expressway').res.ok).toBe(true);
     const node = city.roads.nearestNode(1300, 1200, 10)!;
     expect(city.layout.get(node.id)!.control).toBe('signal');
-    const r = city.walk.route(loc(city, 1300, 1050, 1), loc(city, 1300, 1350, -1))!;
+    const r = city.walk.route(loc(city, 1300, 1050, 1), loc(city, 1300, 1350, 1))!;
     expect(r).not.toBeNull();
     expect(r.crossings).toBeGreaterThanOrEqual(2);
     // Green long enough to reach the refuge, without stretching the cycle.

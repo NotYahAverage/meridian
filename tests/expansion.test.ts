@@ -22,7 +22,7 @@ describe('expansion content', () => {
   });
 
   it('new road types build, and expressways count as freeways', () => {
-    expect(ROAD_TYPE_LIST.map((t) => t.id)).toEqual(['lane', 'street', 'avenue', 'boulevard', 'parkway', 'highway', 'expressway']);
+    expect(ROAD_TYPE_LIST.map((t) => t.id)).toEqual(['lane', 'street', 'avenue', 'boulevard', 'parkway', 'highway', 'expressway', 'ramp']);
     expect(isFreeway('expressway') && isFreeway('highway') && !isFreeway('parkway') && !isFreeway('lane')).toBe(true);
     expect(ROAD_TYPES.lane.zoning && !ROAD_TYPES.parkway.zoning).toBe(true);
     const city = makeCity({ unlimited: true });

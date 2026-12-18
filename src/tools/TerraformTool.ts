@@ -155,13 +155,13 @@ export class TerraformTool extends Tool {
     this.acc = Math.min(this.acc, DAB);
   }
 
-  onKey(code: string): boolean {
-    if (this.game.keys.matches('brushSmaller', code)) {
+  onKey(code: string, e?: KeyboardEvent): boolean {
+    if (this.pressed('brushSmaller', code, e)) {
       this.radius = Math.max(12, this.radius - 8);
       this.updateBrush();
       return true;
     }
-    if (this.game.keys.matches('brushBigger', code)) {
+    if (this.pressed('brushBigger', code, e)) {
       this.radius = Math.min(160, this.radius + 8);
       this.updateBrush();
       return true;
@@ -179,16 +179,16 @@ export class TerraformTool extends Tool {
   label(): CursorLabel | null {
     const def = TERRAFORM_MODES.find((m) => m.id === this.mode)!;
     const city = this.game.city;
-    const lines = [`Brush ${this.radius * 2} m · [ ] resize · Shift for fine control`];
+    const lines = [`Brush ${this.radius * 2} m · ${this.game.keys.label('brushSmaller')} ${this.game.keys.label('brushBigger')} resize · Shift for fine control`];
     if (this.mode === 'level' && city && this.hover) {
       const h = this.stroking ? this.target : city.terrain.sampleBase(this.hover.x, this.hover.z);
       lines.push(`Level to ${h.toFixed(1)} m`);
     }
     if (this.mode === 'plant') {
-      lines[0] = `Brush ${this.radius * 2} m · [ ] resize`;
+      lines[0] = `Brush ${this.radius * 2} m · ${this.game.keys.label('brushSmaller')} ${this.game.keys.label('brushBigger')} resize`;
       lines.push(this.stroking ? `${this.strokeCount} planted · ${formatMoney(this.strokeCost)}` : `${formatMoney(TREE_COST)} per tree`);
     } else if (this.mode === 'clear') {
-      lines[0] = `Brush ${this.radius * 2} m · [ ] resize`;
+      lines[0] = `Brush ${this.radius * 2} m · ${this.game.keys.label('brushSmaller')} ${this.game.keys.label('brushBigger')} resize`;
       const n = city && this.hover ? city.nature.countDisc(this.hover.x, this.hover.z, this.radius) : 0;
       lines.push(this.stroking ? `${this.strokeCount} felled · ${formatMoney(this.strokeCost)}` : `${n} ${n === 1 ? 'tree' : 'trees'} here · ${formatMoney(TREE_CLEAR_COST)} each`);
     } else if (this.stroking) lines.push(`Earthworks ${formatMoney(this.strokeCost)}`);

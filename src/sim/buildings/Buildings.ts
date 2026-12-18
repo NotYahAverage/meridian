@@ -55,10 +55,24 @@ export interface Building {
   stock: number;
   /** Architectural movement it was built in (index into the city's movements; 0 = the local vernacular). */
   movement: number;
+  /** Irregular lot (parks): x from the centre, z from the front edge, as pairs. */
+  outline?: number[];
 }
 
-export function lotOBB(b: Pick<Building, 'cx' | 'cz' | 'angle' | 'hw' | 'hd'>): OBB {
-  return { cx: b.cx, cz: b.cz, angle: b.angle, hw: b.hw, hd: b.hd };
+export function lotOBB(b: Pick<Building, 'cx' | 'cz' | 'angle' | 'hw' | 'hd' | 'outline'>): OBB {
+  const o: OBB = { cx: b.cx, cz: b.cz, angle: b.angle, hw: b.hw, hd: b.hd };
+  if (b.outline) o.poly = outlineToWorld(o, b.outline);
+  return o;
+}
+
+export function outlineToWorld(o: OBB, outline: number[]): number[] {
+  const c = Math.cos(o.angle), s = Math.sin(o.angle);
+  const out: number[] = [];
+  for (let i = 0; i < outline.length; i += 2) {
+    const x = outline[i], z = outline[i + 1] - o.hd;
+    out.push(o.cx + x * c - z * s, o.cz + x * s + z * c);
+  }
+  return out;
 }
 
 export function newBuilding(init: Partial<Building> & Pick<Building, 'kind' | 'typeId' | 'style' | 'cx' | 'cz' | 'angle' | 'hw' | 'hd'>): Building {

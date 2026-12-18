@@ -3,7 +3,7 @@ import { clamp } from '../../core/math';
 import type { Building } from '../buildings/Buildings';
 import type { City } from '../City';
 import type { RoadSegment } from '../roads/RoadNetwork';
-import { isFreeway, ROAD_TYPES } from '../roads/RoadTypes';
+import { isCityRoad, ROAD_TYPES } from '../roads/RoadTypes';
 import type { Route, RoutePoint } from '../traffic/Pathfinder';
 import { BuildingState } from '../types';
 import { METRO, Metro, type MetroSave } from './Metro';
@@ -147,7 +147,7 @@ export class Transit {
   /** Validates a stop location; returns an error message or ''. */
   checkStop(seg: RoadSegment, s: number, side: number): string {
     const rt = ROAD_TYPES[seg.type];
-    if (isFreeway(seg.type)) return 'Buses cannot stop on highways';
+    if (!isCityRoad(seg.type)) return 'Buses cannot stop on highways';
     if (seg.elevated) return 'Buses cannot stop on bridges';
     if (!rt.zoning && seg.type !== 'boulevard' && seg.type !== 'avenue' && seg.type !== 'street') return 'Buses cannot stop here';
     if (s < seg.trimA + 6 || s > seg.length - seg.trimB - 6) return 'Too close to an intersection';
@@ -206,7 +206,7 @@ export class Transit {
         }
         continue;
       }
-      const hit = roads.nearestSegment(st.x, st.z, 30, (s) => !isFreeway(s.type));
+      const hit = roads.nearestSegment(st.x, st.z, 30, (s) => isCityRoad(s.type));
       if (!hit) {
         this.removeStop(st.id);
         changed = true;

@@ -273,6 +273,44 @@ export interface OBB {
   /** Half extent along local z. */
   hd: number;
   angle: number;
+  /** An irregular lot inside the box, as world x,z pairs. */
+  poly?: number[];
+}
+
+export function pointInPoly(p: number[], x: number, z: number): boolean {
+  let inside = false;
+  for (let i = 0, j = p.length - 2; i < p.length; j = i, i += 2) {
+    if (p[i + 1] > z !== p[j + 1] > z && x < ((p[j] - p[i]) * (z - p[i + 1])) / (p[j + 1] - p[i + 1]) + p[i]) inside = !inside;
+  }
+  return inside;
+}
+
+export function distanceToPolyEdge(p: number[], x: number, z: number): number {
+  let best = Infinity;
+  for (let i = 0, j = p.length - 2; i < p.length; j = i, i += 2) {
+    const ex = p[i] - p[j], ez = p[i + 1] - p[j + 1];
+    const t = Math.max(0, Math.min(1, ((x - p[j]) * ex + (z - p[j + 1]) * ez) / (ex * ex + ez * ez || 1)));
+    best = Math.min(best, Math.hypot(x - p[j] - ex * t, z - p[j + 1] - ez * t));
+  }
+  return best;
+}
+
+export function polyArea(p: number[]): number {
+  let a = 0;
+  for (let i = 0, j = p.length - 2; i < p.length; j = i, i += 2) a += p[j] * p[i + 1] - p[i] * p[j + 1];
+  return Math.abs(a) / 2;
+}
+
+/** True when two edges of the outlines cross each other (touching doesn't count). */
+export function polysCross(a: number[], b: number[]): boolean {
+  const side = (ax: number, az: number, bx: number, bz: number, x: number, z: number) => Math.sign((bx - ax) * (z - az) - (bz - az) * (x - ax));
+  for (let i = 0, j = a.length - 2; i < a.length; j = i, i += 2) {
+    for (let k = 0, l = b.length - 2; k < b.length; l = k, k += 2) {
+      if (side(a[j], a[j + 1], a[i], a[i + 1], b[l], b[l + 1]) * side(a[j], a[j + 1], a[i], a[i + 1], b[k], b[k + 1]) < 0
+        && side(b[l], b[l + 1], b[k], b[k + 1], a[j], a[j + 1]) * side(b[l], b[l + 1], b[k], b[k + 1], a[i], a[i + 1]) < 0) return true;
+    }
+  }
+  return false;
 }
 
 export function obbCorners(o: OBB): number[] {
@@ -297,6 +335,10 @@ export function obbBounds(o: OBB): [number, number, number, number] {
 }
 
 export function pointInOBB(o: OBB, px: number, pz: number, margin = 0): boolean {
+  if (o.poly) {
+    const d = distanceToPolyEdge(o.poly, px, pz);
+    return pointInPoly(o.poly, px, pz) ? d >= -margin : d <= margin;
+  }
   const c = Math.cos(o.angle);
   const s = Math.sin(o.angle);
   const dx = px - o.cx;
@@ -308,6 +350,7 @@ export function pointInOBB(o: OBB, px: number, pz: number, margin = 0): boolean 
 
 /** Signed distance-ish measure outside the box (0 inside). */
 export function distanceToOBB(o: OBB, px: number, pz: number): number {
+  if (o.poly) return pointInPoly(o.poly, px, pz) ? 0 : distanceToPolyEdge(o.poly, px, pz);
   const c = Math.cos(o.angle);
   const s = Math.sin(o.angle);
   const dx = px - o.cx;
@@ -320,6 +363,14 @@ export function distanceToOBB(o: OBB, px: number, pz: number): number {
 }
 
 export function obbIntersects(a: OBB, b: OBB, margin = 0): boolean {
+  if (a.poly || b.poly) {
+    const p = a.poly ?? obbCorners(a), q = b.poly ?? obbCorners(b);
+    const within = (pts: number[], other: number[]) => {
+      for (let i = 0; i < pts.length; i += 2) if (pointInPoly(other, pts[i], pts[i + 1]) && distanceToPolyEdge(other, pts[i], pts[i + 1]) > -Math.min(0, margin)) return true;
+      return false;
+    };
+    return polysCross(p, q) || within(p, q) || within(q, p) || pointInPoly(q, a.cx, a.cz) && pointInPoly(p, a.cx, a.cz) || pointInPoly(p, b.cx, b.cz) && pointInPoly(q, b.cx, b.cz);
+  }
   const axes = [a.angle, a.angle + Math.PI / 2, b.angle, b.angle + Math.PI / 2];
   const ca = obbCorners(a);
   const cb = obbCorners(b);

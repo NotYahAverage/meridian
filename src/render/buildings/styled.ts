@@ -2,6 +2,7 @@ import type { Rng } from '../../core/rng';
 import { type FeatureId, type Movement, type RoofKind, type WallKind, styledSeed } from '../../sim/style/Movements';
 import { VM } from '../../sim/traffic/Vehicles';
 import { type GeoBuilder, type Mat, P, type RGB, hex, mixRGB, shade } from './BuildingKit';
+import { apartmentVolume, planFacade } from './apartments';
 import { airHandler, awning, canopy, cornice, door, outline, parapet, piers } from './architecture';
 import { CAR_COLORS, CONC, type GenInput, PAVE, bushes, fence, parking, trees } from './lot';
 
@@ -14,11 +15,11 @@ import { CAR_COLORS, CONC, type GenInput, PAVE, bushes, fence, parking, trees } 
  * in every movement.
  */
 
-const WALL_PAT: Record<WallKind, number> = {
+export const WALL_PAT: Record<WallKind, number> = {
   render: P.RES, brick: P.BRICK, stone: P.STONE, beton: P.BETON, panel: P.PANEL, timber: P.TIMBERW, glass: P.GLASS, siding: P.SIDING,
 };
 
-interface Kit {
+export interface Kit {
   look: Movement;
   /** Seed byte for windowed facades (window family and frames). */
   s: number;
@@ -81,8 +82,8 @@ function kitFor(look: Movement, b: GenInput, r: Rng): Kit {
 // ── Faces ───────────────────────────────────────────────────────────────────
 
 /** A side of a footprint: 0 front (−z, the street), 1 right (+x), 2 back (+z), 3 left (−x). */
-type Side = 0 | 1 | 2 | 3;
-interface Face {
+export type Side = 0 | 1 | 2 | 3;
+export interface Face {
   side: Side;
   /** Length along the face. */
   len: number;
@@ -90,7 +91,7 @@ interface Face {
   at(u: number, o: number): [number, number];
 }
 
-function face(side: Side, x0: number, z0: number, x1: number, z1: number): Face {
+export function face(side: Side, x0: number, z0: number, x1: number, z1: number): Face {
   switch (side) {
     case 0: return { side, len: x1 - x0, at: (u, o) => [x0 + u, z0 - o] };
     case 1: return { side, len: z1 - z0, at: (u, o) => [x1 + o, z0 + u] };
@@ -103,14 +104,14 @@ function face(side: Side, x0: number, z0: number, x1: number, z1: number): Face 
 const AWAY: Record<Side, [boolean, boolean, boolean, boolean]> = { 0: [true, true, false, true], 1: [true, true, true, false], 2: [false, true, true, true], 3: [true, false, true, true] };
 
 /** A box against a face, from u0 to u1 along it and o0 to o1 out from it. */
-function faceBox(g: GeoBuilder, F: Face, u0: number, u1: number, o0: number, o1: number, y0: number, y1: number, m: Mat, top: Mat | null = m): void {
+export function faceBox(g: GeoBuilder, F: Face, u0: number, u1: number, o0: number, o1: number, y0: number, y1: number, m: Mat, top: Mat | null = m): void {
   const [ax, az] = F.at(u0, o0);
   const [bx, bz] = F.at(u1, o1);
   g.box(Math.min(ax, bx), Math.min(az, bz), Math.max(ax, bx), Math.max(az, bz), y0, y1, m, top, { sides: o0 <= 0.001 ? AWAY[F.side] : [true, true, true, true] });
 }
 
 /** A flat panel parallel to a face, `o` out from it, facing out. */
-function facePanel(g: GeoBuilder, F: Face, u0: number, u1: number, o: number, y0: number, y1: number, m: Mat): void {
+export function facePanel(g: GeoBuilder, F: Face, u0: number, u1: number, o: number, y0: number, y1: number, m: Mat): void {
   const [ax, az] = F.at(u1, o);
   const [bx, bz] = F.at(u0, o);
   g.wall(ax, az, bx, bz, y0, y1, m);
@@ -125,7 +126,7 @@ function faceProp(g: GeoBuilder, F: Face, u: number, o: number, y: number, kind:
  * A balcony on a face: slab, then a balustrade (glass, solid or railings) or,
  * for green movements, a planter box spilling with planting.
  */
-function faceBalcony(g: GeoBuilder, F: Face, u0: number, u1: number, y: number, depth: number, k: Kit, r: Rng, planted: boolean, cheeks = false): void {
+export function faceBalcony(g: GeoBuilder, F: Face, u0: number, u1: number, y: number, depth: number, k: Kit, r: Rng, planted: boolean, cheeks = false): void {
   faceBox(g, F, u0, u1, 0, depth, y - 0.16, y, k.slab);
   if (planted) {
     // Planter along the edge, its top planted, and shrubs or a small tree now and then.
@@ -138,10 +139,13 @@ function faceBalcony(g: GeoBuilder, F: Face, u0: number, u1: number, y: number, 
     const [cx, cz] = F.at(u0, 0), [dx, dz] = F.at(u1, 0);
     g.wall(bx, bz, ax, az, y, top, k.rail);
     g.wall(ax, az, bx, bz, y, top, k.rail);
-    g.wall(cx, cz, ax, az, y, top, k.rail);
-    g.wall(ax, az, cx, cz, y, top, k.rail);
-    g.wall(dx, dz, bx, bz, y, top, k.rail);
-    g.wall(bx, bz, dx, dz, y, top, k.rail);
+    // A loggia's cheeks close the sides (a railing there would share their plane and flicker).
+    if (!cheeks) {
+      g.wall(cx, cz, ax, az, y, top, k.rail);
+      g.wall(ax, az, cx, cz, y, top, k.rail);
+      g.wall(dx, dz, bx, bz, y, top, k.rail);
+      g.wall(bx, bz, dx, dz, y, top, k.rail);
+    }
   }
   if (cheeks) {
     // Loggia: solid side walls up to the next floor.
@@ -151,18 +155,18 @@ function faceBalcony(g: GeoBuilder, F: Face, u0: number, u1: number, y: number, 
 }
 
 /** Brise-soleil: vertical fins at every bay and a shelf at every floor across a face. */
-function finGrid(g: GeoBuilder, F: Face, y0: number, y1: number, k: Kit, depth: number): void {
+export function finGrid(g: GeoBuilder, F: Face, y0: number, y1: number, k: Kit, depth: number): void {
   const bays = Math.max(1, Math.round(F.len / k.bay));
   const fin = k.look.wall === 'glass' ? { ...k.trim } : { color: shade(k.wallCol, 1.04), pattern: k.look.wall === 'beton' ? P.CONCRETE : P.TRIM, seed: k.ss };
   for (let i = 0; i <= bays; i++) {
     const u = (F.len * i) / bays;
     faceBox(g, F, Math.max(0, u - 0.14), Math.min(F.len, u + 0.14), 0, depth, y0, y1, fin);
   }
-  for (let y = y0 + k.fh; y < y1 - 0.5; y += k.fh) faceBox(g, F, 0, F.len, 0, depth * 0.85, y - 0.16, y, fin);
+  for (let y = y0 + k.fh; y < y1 - 0.5; y += k.fh) faceBox(g, F, 0.02, F.len - 0.02, 0, depth * 0.85, y - 0.16, y, fin);
 }
 
 /** Facade panels of photovoltaic cells over the spandrels of a face. */
-function solarSkin(g: GeoBuilder, F: Face, y0: number, y1: number, k: Kit): void {
+export function solarSkin(g: GeoBuilder, F: Face, y0: number, y1: number, k: Kit): void {
   const m: Mat = { color: hex(0x24313f), pattern: P.SOLAR, seed: k.ss };
   for (let y = y0; y < y1 - 0.5; y += k.fh) facePanel(g, F, 0.1, F.len - 0.1, 0.05, y + 0.05, y + Math.min(0.9, k.fh * 0.28), m);
 }
@@ -182,7 +186,7 @@ function windCrown(g: GeoBuilder, x0: number, z0: number, x1: number, z1: number
 }
 
 /** Corner quoins: alternating stones up the corners of a block. */
-function quoins(g: GeoBuilder, x0: number, z0: number, x1: number, z1: number, y0: number, y1: number, k: Kit): void {
+export function quoins(g: GeoBuilder, x0: number, z0: number, x1: number, z1: number, y0: number, y1: number, k: Kit): void {
   const m = k.trim;
   for (const [cx, cz] of [[x0, z0], [x1, z0]] as [number, number][]) {
     let alt = false;
@@ -199,7 +203,7 @@ function quoins(g: GeoBuilder, x0: number, z0: number, x1: number, z1: number, y
 }
 
 /** A pediment over an entrance at (cx, z), facing the street. */
-function pediment(g: GeoBuilder, cx: number, z: number, y: number, w: number, k: Kit): void {
+export function pediment(g: GeoBuilder, cx: number, z: number, y: number, w: number, k: Kit): void {
   const rise = w * 0.22;
   g.box(cx - w / 2, z - 0.35, cx + w / 2, z, y, y + 0.3, k.trim, k.trim, { sides: [true, true, false, true] });
   g.tri([cx + w / 2, y + 0.3, z - 0.36], [cx - w / 2, y + 0.3, z - 0.36], [cx, y + 0.3 + rise, z - 0.36], [0, 0, -1], k.trim, [[0, 0], [1, 0], [0.5, 1]]);
@@ -230,6 +234,9 @@ function butterfly(g: GeoBuilder, x0: number, z0: number, x1: number, z1: number
   g.quad([x1 + o, yH, z0 - o], [x0 - o, yH, z0 - o], [x0 - o, y, zm], [x1 + o, y, zm], [0, D / l, rise / l], roof, [[0, 0], [W, 0], [W, l], [0, l]]);
   g.quad([x1 + o, y, zm], [x0 - o, y, zm], [x0 - o, yH, z1 + o], [x1 + o, yH, z1 + o], [0, D / l, -rise / l], roof, [[0, 0], [W, 0], [W, l], [0, l]]);
   const yE = y + rise * ((z1 - z0) / 2) / D;
+  // Clerestories: without them the raised eaves hang over an open gap.
+  g.wall(x1, z0, x0, z0, y, yE, end);
+  g.wall(x0, z1, x1, z1, y, yE, end);
   g.tri([x0, y, z0], [x0, y, zm], [x0, yE, z0], [-1, 0, 0], end, [[0, 0], [1, 0], [0, 1]]);
   g.tri([x0, y, zm], [x0, y, z1], [x0, yE, z1], [-1, 0, 0], end, [[0, 0], [1, 0], [1, 1]]);
   g.tri([x1, y, zm], [x1, y, z0], [x1, yE, z0], [1, 0, 0], end, [[0, 0], [1, 0], [1, 1]]);
@@ -272,7 +279,7 @@ function vault(g: GeoBuilder, x0: number, z0: number, x1: number, z1: number, y:
  * A roof in the movement's way over a block whose walls end at `y`.
  * `wall` is the facade (gable ends take its colour without windows). Returns the top.
  */
-function roofOver(g: GeoBuilder, k: Kit, r: Rng, x0: number, z0: number, x1: number, z1: number, y: number, opts: { kind?: RoofKind; big?: boolean; plant?: boolean } = {}): number {
+export function roofOver(g: GeoBuilder, k: Kit, r: Rng, x0: number, z0: number, x1: number, z1: number, y: number, opts: { kind?: RoofKind; big?: boolean; plant?: boolean } = {}): number {
   const kind = opts.kind ?? k.look.roof;
   const w = x1 - x0, d = z1 - z0;
   const end: Mat = { ...k.plain };
@@ -401,8 +408,16 @@ function house(g: GeoBuilder, b: GenInput, r: Rng, k: Kit): void {
     outline(g, x0, z0, x1, z1, y0 + fh - 0.12, y0 + fh + 0.1, 0.08, k.trim, [true, true, false, true]);
   }
   if (k.has('solarSkin') && (k.look.roof === 'gable' || k.look.roof === 'hip')) solarSkin(g, face(1, x0, z0, x1, z1), y0, y0 + floors * fh, k);
-  // Entrance.
+  // A projecting bay on the side away from the door, in a tone of its own, and a chimney on pitched roofs.
   const px = off + r.range(-bw * 0.18, bw * 0.18);
+  const plainBox = floors === 1 || !(k.has('cantilever') || k.has('terraces'));
+  if (!lift && plainBox && k.look.wall !== 'glass' && r.chance(0.4 + 0.3 * Math.max(0, a.hand + a.ornate))) {
+    const bx0 = px > off ? x0 + bw * 0.1 : x1 - bw * 0.1 - bw * 0.34;
+    g.box(bx0, z0 - 0.7, bx0 + bw * 0.34, z0, y0, y0 + floors * fh - 0.7, k.wall(y0, mixRGB(k.wallCol, k.accent, 0.3)), k.membrane, { sides: [true, true, false, true] });
+  }
+  if (k.look.roof === 'gable' || k.look.roof === 'hip') g.box(x1 - 1.6, z0 + bd * 0.55 - 0.35, x1 - 0.9, z0 + bd * 0.55 + 0.35, y0 + floors * fh, top + 0.9, k.plain, k.trim);
+  // Entrance.
+
   const leaf: Mat = { color: hex(a.hand < -0.3 ? 0x2b2c2e : r.pick(DOORS)), pattern: P.DOOR, seed: s };
   if (k.has('ornament')) pediment(g, px, z0, plinth + 2.5, 2.4, k);
   else canopy(g, px - 1.2, px + 1.2, z0, plinth + 2.4, 1.3, a.heavy > 0.3 ? 0.4 : 0.14, a.heavy > 0.3 ? k.plain : k.trim, k.has('ornament') ? k.trim : null);
@@ -477,6 +492,12 @@ function townhouse(g: GeoBuilder, b: GenInput, r: Rng, k: Kit): void {
       outline(g, x0, fz, x1, zb + bd, base + fh - 0.15, base + fh + 0.05, 0.08, k.trim, [true, false, false, false]);
       pediment(g, x0 + uw * 0.3, zb, base + 2.5, 1.7, k);
     }
+    // Every third house has a projecting bay in a tone of its own, and a chimney on a pitched roof.
+    if ((i + (b.seed >> 2)) % 3 === 0 && !upper && k.look.wall !== 'glass') {
+      const bx = x0 + uw * (i % 2 ? 0.5 : 0.05); // opposite the door
+      g.box(bx, zb - 0.6, bx + uw * 0.45, zb, base, h - 0.9, k.wall(base, mixRGB(col, k.accent, 0.3)), k.membrane, { sides: [true, true, false, true] });
+    }
+    if (roofKind === 'gable' && i % 2 === 0) g.box(x0 + 0.4, zb + bd * 0.55 - 0.35, x0 + 1.1, zb + bd * 0.55 + 0.35, h, h + Math.min(3.2, bd * 0.24) + 0.8, k.plain, k.trim);
     // Window boxes of planting under the upper windows.
     if (k.has('planters')) {
       const bays = Math.max(1, Math.round(uw / k.bay));
@@ -511,7 +532,7 @@ function townhouse(g: GeoBuilder, b: GenInput, r: Rng, k: Kit): void {
 type BlockUse = 'homes' | 'shop' | 'mixed' | 'office';
 
 /** One volume of a block: footprint, height range and the floor its facade counts from. */
-interface Vol {
+export interface Vol {
   x0: number;
   z0: number;
   x1: number;
@@ -547,6 +568,13 @@ function block(g: GeoBuilder, b: GenInput, r: Rng, k: Kit, use: BlockUse): void 
   if (massing === 'courtyard' && (bd < 22 || bw < 24)) massing = 'block';
   if (massing === 'terraced' && floors < 3) massing = 'block';
   if (massing === 'stacked' && floors < 4) massing = 'block';
+  // Every use is composed from a facade plan (apartments.ts).
+  const plan = planFacade(k.look, b.seed, floors, massing, use);
+  // Offices have taller storeys than the movement's own.
+  const kp: Kit = use === 'office' ? { ...k, fh } : k;
+  // A one-storey shop has no upper volume to compose.
+  const composed = (v: Vol) => v.y1 - v.y0 > fh * 0.5;
+  let stepped = false;
   if (massing === 'courtyard') {
     const wing = Math.min(9, bw * 0.3);
     vols.push({ x0: X0, z0: Z0, x1: X1, z1: Z0 + wing, y0: gh, y1: bodyTop, sides: all });
@@ -585,6 +613,14 @@ function block(g: GeoBuilder, b: GenInput, r: Rng, k: Kit, use: BlockUse): void 
     }
   } else {
     vols.push({ x0: X0, z0: Z0, x1: X1, z1: Z1, y0: gh, y1: bodyTop, sides: all });
+    if (plan?.stepped) {
+      // One end a floor lower: its own roof, and no wall where it meets the taller part.
+      const cut = X0 + bw * (plan.stepped < 0 ? 0.34 : 0.66);
+      const low = bodyTop - fh;
+      vols[0] = { x0: X0, z0: Z0, x1: cut, z1: Z1, y0: gh, y1: plan.stepped < 0 ? low : bodyTop, sides: plan.stepped < 0 ? [true, false, true, true] : all };
+      vols.push({ x0: cut, z0: Z0, x1: X1, z1: Z1, y0: gh, y1: plan.stepped < 0 ? bodyTop : low, sides: plan.stepped < 0 ? all : [true, true, true, false] });
+      stepped = true;
+    }
   }
   // Cantilever: the top two floors reach out over the street.
   if (k.has('cantilever') && massing === 'block' && floors >= 4 && !small) {
@@ -595,7 +631,8 @@ function block(g: GeoBuilder, b: GenInput, r: Rng, k: Kit, use: BlockUse): void 
   }
   // Ground floor.
   const base = vols[0];
-  const g0 = { x0: massing === 'courtyard' ? X0 : base.x0, z0: Z0, x1: massing === 'courtyard' ? X1 : base.x1, z1: massing === 'courtyard' ? Z0 + Math.min(9, bw * 0.3) : base.z1 };
+  const whole = massing === 'courtyard' || stepped;
+  const g0 = { x0: whole ? X0 : base.x0, z0: Z0, x1: whole ? X1 : base.x1, z1: massing === 'courtyard' ? Z0 + Math.min(9, bw * 0.3) : base.z1 };
   if (lift) {
     // Pilotis: the block stands on columns; a small glazed lobby underneath.
     const col: Mat = k.look.wall === 'beton' || a.heavy > 0.2 ? { color: shade(k.wallCol, 0.95), pattern: P.CONCRETE, seed: s } : k.trim;
@@ -636,7 +673,7 @@ function block(g: GeoBuilder, b: GenInput, r: Rng, k: Kit, use: BlockUse): void 
     canopy(g, g0.x0, g0.x1, g0.z0, gh - 0.35, a.hand + a.ornate > 0.1 ? 0.25 : 1.4, 0.3, k.trim);
   } else {
     g.box(g0.x0, g0.z0, g0.x1, g0.z1, 0, gh, k.base(0), null);
-    const ex = (g0.x0 + g0.x1) / 2 + r.range(-2, 2);
+    const ex = (g0.x0 + g0.x1) / 2 + (plan?.rhythm === 'centre' ? 0 : r.range(-2, 2));
     door(g, ex, g0.z0, 0.05, 1.8, 2.5, { color: hex(0x3a3f44), pattern: P.GLASS, seed: k.s, fh: 2.5, bay: 0.9 }, k.trim);
     if (k.has('ornament')) pediment(g, ex, g0.z0, 2.9, 3.2, k);
     else canopy(g, ex - 1.9, ex + 1.9, g0.z0, 2.95, 1.6, a.heavy > 0.3 ? 0.5 : 0.22, a.heavy > 0.3 ? k.plain : { color: hex(0x45494d), pattern: P.METAL, seed: s });
@@ -650,9 +687,10 @@ function block(g: GeoBuilder, b: GenInput, r: Rng, k: Kit, use: BlockUse): void 
   let topY = 0;
   const glassy = k.look.wall === 'glass';
   vols.forEach((v, i) => {
-    g.box(v.x0, v.z0, v.x1, v.z1, v.y0, v.y1, k.wall(gh), null, { sides: v.sides });
     const next = vols[i + 1];
-    const isTop = !next || next.y0 > v.y1 + 0.01 || massing === 'courtyard';
+    const isTop = !next || next.y0 > v.y1 + 0.01 || whole;
+    if (composed(v)) apartmentVolume(g, kp, r, v, plan, { lowest: v.y0 <= gh + 0.01, crowned: isTop, core: i === 0 });
+    else g.box(v.x0, v.z0, v.x1, v.z1, v.y0, v.y1, k.wall(gh), null, { sides: v.sides });
     if (massing === 'terraced' && next) {
       // The terrace in front of the next step back: decking and a planted edge.
       g.flat(v.x0, v.z0, v.x1, next.z0, v.y1, { color: hex(0x9a8b74), pattern: P.WOOD, seed: s, fh: 3, bay: 1 });
@@ -665,7 +703,7 @@ function block(g: GeoBuilder, b: GenInput, r: Rng, k: Kit, use: BlockUse): void 
     } else if (massing === 'stacked' && next) {
       // Where the next box doesn't cover this one, the roof is a planted or decked terrace.
       g.flat(v.x0, v.z0, v.x1, v.z1, v.y1, a.green > 0 ? k.planted : { color: hex(0x9a8b74), pattern: P.WOOD, seed: s, fh: 3, bay: 1 });
-    } else if (isTop) {
+    } else if (isTop && !composed(v)) {
       topY = Math.max(topY, roofOver(g, k, r, v.x0, v.z0, v.x1, v.z1, v.y1, { big: !small }));
     }
     if (next && next.z0 < v.z0 - 0.1) {
@@ -673,15 +711,15 @@ function block(g: GeoBuilder, b: GenInput, r: Rng, k: Kit, use: BlockUse): void 
       g.quad([next.x0, v.y1, next.z0], [next.x1, v.y1, next.z0], [next.x1, v.y1, v.z0], [next.x0, v.y1, v.z0], [0, -1, 0], k.trim, [[0, 0], [1, 0], [1, 1], [0, 1]]);
     }
   });
-  // Facade features on the street face of each volume.
-  for (const v of vols) {
+  // Facade features on the street face of each volume (apartments have theirs already).
+  for (const v of vols.filter((v) => !composed(v))) {
     const F = face(0, v.x0, v.z0, v.x1, v.z1);
     const bays = Math.max(1, Math.round(F.len / k.bay));
     const bayW = F.len / bays;
     if (k.has('briseSoleil') && !small) {
       finGrid(g, F, v.y0, v.y1, k, glassy ? 0.5 : 0.7);
       if (v.y1 - v.y0 > 10) finGrid(g, face(1, v.x0, v.z0, v.x1, v.z1), v.y0, v.y1, k, 0.6);
-    } else if (use !== 'office' && (k.has('planters') || k.has('loggias') || k.has('balconies') || (use === 'homes' && !k.look.explicit && a.green + a.heavy > -0.4))) {
+    } else if (use !== 'office' && (k.has('planters') || k.has('loggias') || k.has('balconies'))) {
       // Balconies: planted for green movements, framed loggias for heavy ones, plain otherwise.
       const planted = k.has('planters');
       const pattern = planted ? 'all' : r.pick(['pairs', 'alternate']);
@@ -702,7 +740,7 @@ function block(g: GeoBuilder, b: GenInput, r: Rng, k: Kit, use: BlockUse): void 
     if (k.has('monumental') && !small) piers(g, v.x0, v.x1, v.z0, v.y0, v.y1, Math.max(2, Math.round(F.len / 7)), 0.9, 0.45, { ...k.plain, color: shade(k.wallCol, 1.05) });
   }
   // Office plant screen.
-  if (use === 'office' && vols.length === 1 && k.look.roof !== 'green' && !k.has('roofGarden')) {
+  if (use === 'office' && vols.length === 1 && plan.crown !== 'attic' && k.look.roof !== 'green' && !k.has('roofGarden')) {
     const v = vols[0], ins = Math.min(v.x1 - v.x0, v.z1 - v.z0) * 0.22;
     g.box(v.x0 + ins, v.z0 + ins, v.x1 - ins, v.z1 - ins, v.y1, v.y1 + 3, { color: hex(0x9a9993), pattern: P.LOUVRE, seed: s, fh: 3, bay: 1 }, k.membrane);
   }
@@ -756,7 +794,8 @@ function tower(g: GeoBuilder, b: GenInput, r: Rng, k: Kit, use: TowerUse): void 
   const tw = Math.min(pw - 4, r.range(17, 23) + (use === 'office' ? 3 : 0));
   const td = Math.min(pd - 4, r.range(16, 22));
   const tz0 = pz0 + (pd - td) / 2, tx0 = -tw / 2;
-  const wallM = k.wall(podiumH);
+  const kt: Kit = { ...k, fh };
+  const plan = planFacade(k.look, b.seed, floors, 'block', use === 'office' ? 'office' : 'homes');
   type Seg = { x0: number; z0: number; x1: number; z1: number; y0: number; y1: number; garden?: boolean };
   const segs: Seg[] = [];
   let y = podiumH;
@@ -796,7 +835,6 @@ function tower(g: GeoBuilder, b: GenInput, r: Rng, k: Kit, use: TowerUse): void 
       }
       return;
     }
-    g.box(sg.x0, sg.z0, sg.x1, sg.z1, sg.y0, sg.y1, wallM, null);
     const next = segs[i + 1];
     if (next && !next.garden && (next.x0 > sg.x0 + 0.1 || next.z0 > sg.z0 + 0.1 || next.x1 < sg.x1 - 0.1)) {
       // A setback terrace: planted for green movements.
@@ -806,26 +844,20 @@ function tower(g: GeoBuilder, b: GenInput, r: Rng, k: Kit, use: TowerUse): void 
     } else if (next?.garden) {
       g.flat(sg.x0, sg.z0, sg.x1, sg.z1, sg.y1, k.membrane);
     }
-    // Facade features on all four faces.
-    for (const side of [0, 1, 2, 3] as Side[]) {
-      const F = face(side, sg.x0, sg.z0, sg.x1, sg.z1);
-      if (k.has('briseSoleil')) finGrid(g, F, sg.y0, sg.y1, k, k.look.wall === 'glass' ? 0.45 : 0.7);
-      else if (k.has('planters') && use !== 'office') {
-        // Vertical forest: planted balconies on every floor.
+    // Composed faces (apartments.ts); the tower keeps its own crown and setback terraces.
+    apartmentVolume(g, kt, r, { x0: sg.x0, z0: sg.z0, x1: sg.x1, z1: sg.z1, y0: sg.y0, y1: sg.y1, sides: [true, true, true, true] }, plan, { lowest: i === 0, crowned: false, core: false });
+    // Vertical forest: planted balconies on the side faces too (the front and back come with the plan).
+    if (k.has('planters') && use !== 'office' && !k.has('briseSoleil')) {
+      for (const side of [1, 3] as Side[]) {
+        const F = face(side, sg.x0, sg.z0, sg.x1, sg.z1);
         const segsOn = Math.max(1, Math.round(F.len / 6));
         const sw = F.len / segsOn;
         for (let yy = sg.y0 + fh; yy < sg.y1 - 0.5; yy += fh) {
           for (let j = 0; j < segsOn; j++) if ((j + Math.round(yy / fh)) % 2 === 0) faceBalcony(g, F, j * sw + 0.4, (j + 1) * sw - 0.4, yy + 0.02, 1.2, k, r, true);
         }
-      } else if (side === 0 && use !== 'office' && (k.has('loggias') || k.has('balconies') || (!k.look.explicit && a.hand + a.green > -0.3))) {
-        const segsOn = Math.max(1, Math.round(F.len / 7));
-        const sw = F.len / segsOn;
-        for (let yy = sg.y0 + fh; yy < sg.y1 - 0.5; yy += fh) for (let j = 0; j < segsOn; j++) faceBalcony(g, F, j * sw + 0.5, (j + 1) * sw - 0.5, yy + 0.02, 1.3, k, r, false, k.has('loggias'));
       }
-      if (k.has('monumental') && side === 0) piers(g, sg.x0, sg.x1, sg.z0, sg.y0, sg.y1, Math.max(2, Math.round(F.len / 6)), 1.0, 0.5, { ...k.plain, color: shade(k.wallCol, 1.05) });
-      if (k.has('solarSkin') && side === 1) solarSkin(g, F, sg.y0, sg.y1, k);
     }
-    if (k.has('ornament')) outline(g, sg.x0, sg.z0, sg.x1, sg.z1, sg.y0 - 0.2, sg.y0 + 0.25, 0.18, k.trim);
+    if (k.has('monumental')) piers(g, sg.x0, sg.x1, sg.z0, sg.y0, sg.y1, Math.max(2, Math.round((sg.x1 - sg.x0) / 6)), 1.0, 0.5, { ...k.plain, color: shade(k.wallCol, 1.05) });
   });
   // Crown.
   const top = segs[segs.length - 1];

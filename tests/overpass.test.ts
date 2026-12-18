@@ -20,8 +20,9 @@ describe('raised highways', () => {
     const raised = road(c, 1100, 1300, 1700, 1300, 'highway', true);
     expect(raised.error).toBeUndefined();
     expect(raised.events.length).toBe(0);
-    expect(ground.events.length).toBe(1);
-    expect(raised.cost).toBeGreaterThan(ground.cost * 2);
+    // A highway drawn on the ground lifts itself over the street, and costs less than one raised throughout.
+    expect(ground.events.map((e) => e.kind)).toEqual(['cut', 'cut']);
+    expect(raised.cost).toBeGreaterThan(ground.cost * 1.5);
     const res = buildRoad(c, raised);
     expect(res.ok).toBe(true);
     const seg = c.roads.getSegment(res.segIds![0]);

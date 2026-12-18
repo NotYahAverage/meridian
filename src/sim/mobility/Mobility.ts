@@ -338,7 +338,7 @@ export class Mobility {
     // By car, with today's congestion.
     const tree = city.paths.tree(zi.pt);
     if (tree) {
-      const { cost, stamp, gen } = tree;
+      const { cost } = tree;
       const net = city.roads;
       for (let k = 0; k < Z; k++) {
         const to = zones[k].pt;
@@ -348,8 +348,9 @@ export class Mobility {
         let t: number;
         if (ts.id === zi.pt.segId) t = Math.abs(to.s - zi.pt.s) / sp;
         else {
-          const ca = stamp[ts.a] === gen && ts.oneway !== -1 ? cost[ts.a] + to.s / sp : Infinity;
-          const cb = stamp[ts.b] === gen && ts.oneway !== 1 ? cost[ts.b] + (ts.length - to.s) / sp : Infinity;
+          const atA = city.paths.entry(tree, ts.a, ts.id), atB = city.paths.entry(tree, ts.b, ts.id);
+          const ca = atA >= 0 && ts.oneway !== -1 ? cost[atA] + to.s / sp : Infinity;
+          const cb = atB >= 0 && ts.oneway !== 1 ? cost[atB] + (ts.length - to.s) / sp : Infinity;
           t = Math.min(ca, cb);
         }
         if (t < Infinity) car[base + k] = Math.min(NONE - 1, Math.round(t / 6) + CAR_OVERHEAD * 10);

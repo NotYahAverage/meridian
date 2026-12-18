@@ -2,6 +2,7 @@ import type { Rng } from '../../core/rng';
 import { type GeoBuilder, type Mat, P, mixRGB, shade } from './BuildingKit';
 import { PAL, awning, balcony, canopy, cornice, door, mat, outline, parapet, piers, rgb, roofscape } from './architecture';
 import { CONC, type Gen, GRASS, PAVE, bushes, parking, trees } from './lot';
+import { DRIVE_STRIP, FRONT_DEPTH, REAR_DEPTH, driveSide, dropOff, sideDriveX } from './site';
 
 /**
  * Shops, mixed-use blocks, retail boxes and offices. Street-facing buildings
@@ -63,6 +64,8 @@ export const shop: Gen = (g, b, r) => {
     cornice(g, x0, z0, x1, z1, top + 0.9, 1.1, trim);
   } else {
     cornice(g, x0, z0, x1, z0 + 0.3, gh + 1.6, 0.9, trim, [true, true, false, true]);
+    // A low edge round the rest of the roof.
+    parapet(g, x0, z0 + 0.3, x1, z1, top, 0.4, upper, trim);
   }
   roofscape(g, r, x0, z0 + 0.4, x1, z1, top, s, { overrun: null, density: 0.8 });
   shopUnits(g, r, x0 + 0.3, x1 - 0.3, z0, gh, s, { awnings: 0.75 });
@@ -80,8 +83,14 @@ export const mixeduse: Gen = (g, b, r) => {
   const s = b.seed & 127;
   g.ground(-w / 2, 0, w / 2, d, PAVE(s), 0.04);
   const floors = Math.max(3, b.floors);
-  const bw = w - 1, bd = Math.min(d - 5, r.range(16, 22));
-  const x0 = -bw / 2, x1 = bw / 2, z0 = 0.8, z1 = z0 + bd;
+  const bd0 = Math.min(d - 5, r.range(16, 22));
+  // A deep lot trades some building depth for a rear car park (one row and its aisle need REAR_DEPTH).
+  const bd = d - 0.8 - REAR_DEPTH >= 15 && d - 0.8 - REAR_DEPTH < bd0 ? d - 0.8 - REAR_DEPTH : bd0;
+  // Parking behind needs a drive beside the block, so the block gives up a strip on the side away from the junction.
+  const rear = d - (0.8 + bd) >= REAR_DEPTH && w - 1 - DRIVE_STRIP >= 12;
+  const dv = rear ? driveSide(g, r) : 0;
+  const bw = w - 1 - (rear ? DRIVE_STRIP : 0);
+  const x0 = dv < 0 ? -w / 2 + 0.5 + DRIVE_STRIP : -w / 2 + 0.5, x1 = x0 + bw, z0 = 0.8, z1 = z0 + bd;
   const brick = r.chance(0.55);
   const panel = !brick && r.chance(0.4);
   const col = rgb(r.pick(brick ? PAL.brick : panel ? PAL.panel : PAL.render));
@@ -115,14 +124,15 @@ export const mixeduse: Gen = (g, b, r) => {
       }
     }
   }
-  if (d - z1 > 7) parking(g, r, -w / 2 + 1, z1 + 1, w / 2 - 1, d - 0.5, 0.6, s);
+  if (rear) parking(g, r, -w / 2 + 0.5, z1 + 0.5, w / 2 - 0.5, d - 0.2, 0.6, s, sideDriveX(w, dv as -1 | 1));
+  else if (d - z1 > 7) parking(g, r, -w / 2 + 1, z1 + 1, w / 2 - 1, d - 0.5, 0.6, s);
 };
 
 /** Strip mall: parking in front, a row of units with stepped false fronts behind a covered walk. */
 export const stripmall: Gen = (g, b, r) => {
   const { w, d } = b;
   const s = b.seed & 127;
-  const front = Math.min(d - 14, r.range(16, 20));
+  const front = Math.min(d - 14, r.range(FRONT_DEPTH, FRONT_DEPTH + 2));
   parking(g, r, -w / 2 + 1, 1, w / 2 - 1, front, 0.55, s);
   g.ground(-w / 2, front, w / 2, d, PAVE(s), 0.04);
   const z0 = front + 3.2, z1 = d - 1.5;
@@ -160,7 +170,7 @@ export const stripmall: Gen = (g, b, r) => {
 export const bigbox: Gen = (g, b, r) => {
   const { w, d } = b;
   const s = b.seed & 127;
-  const front = Math.min(d - 18, 16);
+  const front = Math.min(d - 18, FRONT_DEPTH);
   parking(g, r, -w / 2 + 1, 1, w / 2 - 1, front, 0.5, s);
   const z0 = front + 1.5, z1 = d - 1.5, x0 = -w / 2 + 2, x1 = w / 2 - 2;
   const h = r.range(8, 10);
@@ -193,9 +203,13 @@ export const office: Gen = (g, b, r) => {
   g.ground(-w / 2, 0, w / 2, d, GRASS(s), 0.03);
   const floors = Math.max(3, b.floors);
   const fh = 3.8;
-  const bw = w - r.range(4, 8);
-  const bd = Math.min(d - 10, r.range(16, 24));
-  const z0 = r.range(5, 7), z1 = z0 + bd, x0 = -bw / 2, x1 = bw / 2;
+  // A deep lot gets a drop-off lay-by in front and a rear car park beside a side drive; a shallow one keeps the plain forecourt.
+  const deep = d >= 8.5 + 15 + REAR_DEPTH + 1 && w - 6 - DRIVE_STRIP >= 16;
+  const z0 = deep ? r.range(8.5, 10) : r.range(5, 7);
+  const dv = deep ? driveSide(g, r) : 0;
+  const bw = deep ? w - 6 - DRIVE_STRIP : w - r.range(4, 8);
+  const bd = deep ? Math.min(d - z0 - REAR_DEPTH, r.range(16, 24)) : Math.min(d - 10, r.range(16, 24));
+  const z1 = z0 + bd, x0 = deep ? (dv < 0 ? -w / 2 + 3 + DRIVE_STRIP : -w / 2 + 3) : -bw / 2, x1 = x0 + bw;
   const system = r.pick(['ribbon', 'grid', 'curtain']);
   const trim = mat(rgb(r.pick([0xe8e4dc, 0x3b3c3e, 0xb0b3b5])), P.TRIM, s);
   const glassCol = rgb(r.pick(PAL.glass));
@@ -235,9 +249,14 @@ export const office: Gen = (g, b, r) => {
   roofscape(g, r, x0, z0, x1, z0 + ins * 1.2, h, s, { overrun: null, density: 0.5 });
   // Entrance canopy and forecourt.
   canopy(g, -4, 4, z0 + lobbyInset, Math.min(lobbyH - 0.4, 4.2), lobbyInset + 2.4, 0.3, mat(rgb(0x3a3d40), P.METAL, s));
-  g.ground(-4, 0, 4, z0 + lobbyInset, mat(rgb(0xb3ada2), P.PAVING, s), 0.045);
-  if (d - z1 > 7) parking(g, r, -w / 2 + 1, z1 + 1.5, w / 2 - 1, d - 0.5, 0.7, s);
-  trees(g, r, 3, -w / 2 + 1.5, 1, w / 2 - 1.5, z0 - 1.5, [-4.5, 0, 4.5, z0], 0.85);
+  if (deep) {
+    dropOff(g, r, z0 + lobbyInset, s);
+    parking(g, r, -w / 2 + 0.5, z1 + 0.5, w / 2 - 0.5, d - 0.2, 0.7, s, sideDriveX(w, dv as -1 | 1));
+  } else {
+    g.ground(-4, 0, 4, z0 + lobbyInset, mat(rgb(0xb3ada2), P.PAVING, s), 0.045);
+    if (d - z1 > 7) parking(g, r, -w / 2 + 1, z1 + 1.5, w / 2 - 1, d - 0.5, 0.7, s);
+    trees(g, r, 3, -w / 2 + 1.5, 1, w / 2 - 1.5, z0 - 1.5, [-4.5, 0, 4.5, z0], 0.85);
+  }
   bushes(g, r, Math.floor(bw / 3), x0 + 1, x1 - 1, z0 - 0.7);
 };
 

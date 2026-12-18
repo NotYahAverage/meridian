@@ -324,6 +324,14 @@ export class Research {
     return (1 + 0.1 * (c.equipment - 1)) * fund * grads * joint * iter;
   }
 
+  /** Roughly how many days the running experiment has left (0 when idle). */
+  daysLeft(c: Center): number {
+    const a = c.active;
+    if (!a) return 0;
+    const total = a.plan.days + this.choicesOf(c).reduce((s, ch) => s + ch.option.days, 0);
+    return Math.max(1, Math.ceil(((1 - a.progress) * Math.max(4, total)) / Math.max(0.1, this.speedOf(c))));
+  }
+
   /** Roughly how many days a proposal would take here now (with an optional partner). */
   estimateDays(c: Center, plan: Plan, partnerId?: number): number {
     const fund = 0.4 + 0.6 * this.funding;
@@ -474,7 +482,7 @@ export class Research {
     if (!b.segId) return { ok: false, reason: 'No road access' };
     const spare = this.city.utilities.available('power', this.city.componentOfSegment(b.segId));
     const need = 1 + extraPower;
-    if (spare < need) return { ok: false, reason: `Needs ${need.toFixed(1)} MW of spare power on its road network (${Math.max(0, spare).toFixed(1)} MW free)` };
+    if (spare < need) return { ok: false, reason: `Needs ${need.toFixed(1)} MW of spare power, has ${Math.max(0, spare).toFixed(1)} MW. Build more power on the lab's roads.` };
     return { ok: true };
   }
 
@@ -528,16 +536,17 @@ export class Research {
     const res = RESOURCE_BY_ID.get(plan.resource)!;
     const reach = this.resourcesFor(c).get(plan.resource);
     const p = PRINCIPLE_BY_ID.get(plan.principle)!;
+    const money = this.city.economy.canAfford(plan.cost);
     const reqs: Requirement[] = [
-      { label: op.ok ? `Centre open, with ${(1 + plan.power).toFixed(1)} MW of spare power on its network` : op.reason ?? 'Centre unavailable', ok: op.ok },
-      { label: `${formatMoney(plan.cost)} to start`, ok: this.city.economy.canAfford(plan.cost) },
-      { label: reach?.ok ? `${res.name} within reach` : `${res.name}: ${reach?.why ?? 'not available'}`, ok: !!reach?.ok },
-      { label: 'No other experiment running here', ok: !c.active },
+      { label: op.ok ? `Lab is open, with ${(1 + plan.power).toFixed(1)} MW of spare power` : op.reason ?? 'Lab unavailable', ok: op.ok },
+      { label: money ? `${formatMoney(plan.cost)} to start` : `Not enough money: ${formatMoney(plan.cost)} to start`, ok: money },
+      { label: reach?.ok ? `${res.name} is available` : `${res.name}: ${reach?.why ?? 'not available'}`, ok: !!reach?.ok },
+      { label: c.active ? 'This lab is busy: wait for its current experiment to finish' : 'Lab is free', ok: !c.active },
     ];
-    if (c.assisting !== undefined) reqs.push({ label: `Helping ${this.centers.get(c.assisting)?.name ?? 'another centre'} with its experiment`, ok: false });
+    if (c.assisting !== undefined) reqs.push({ label: `This lab is helping ${this.centers.get(c.assisting)?.name ?? 'another lab'}`, ok: false });
     if (p.needs || plan.kind === 'synthesis') {
       const edu = b ? this.education(c) : 0;
-      reqs.push({ label: `Educated staff: education coverage 25%+ at the centre (${Math.round(edu * 100)}%)`, ok: edu >= 0.25 });
+      reqs.push({ label: `Needs schools near the lab: education coverage 25% (now ${Math.round(edu * 100)}%)`, ok: edu >= 0.25 });
     }
     return reqs;
   }

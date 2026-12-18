@@ -362,7 +362,7 @@ export class TrafficModel {
       }
       return;
     }
-    const { cost, parentSeg, parentNode, stamp, gen } = tree;
+    const { cost, parentSeg, parentNode } = tree;
     const net = this.net;
     const box = g.box;
     const n = g.dests.length;
@@ -383,16 +383,17 @@ export class TrafficModel {
         this.accTime += (Math.abs(d.to.s - g.from.s) / ROAD_TYPES[ts.type].speed) * d.trips;
         continue;
       }
-      const reachA = stamp[ts.a] === gen && ts.oneway !== -1;
-      const reachB = stamp[ts.b] === gen && ts.oneway !== 1;
+      const atA = this.paths.entry(tree, ts.a, ts.id), atB = this.paths.entry(tree, ts.b, ts.id);
+      const reachA = atA >= 0 && ts.oneway !== -1;
+      const reachB = atB >= 0 && ts.oneway !== 1;
       if (!reachA && !reachB) {
         this.accUnreach += d.trips;
         continue;
       }
       const sp = ROAD_TYPES[ts.type].speed;
-      const ca = reachA ? cost[ts.a] + d.to.s / sp : Infinity;
-      const cb = reachB ? cost[ts.b] + (ts.length - d.to.s) / sp : Infinity;
-      let cur = ca <= cb ? ts.a : ts.b;
+      const ca = reachA ? cost[atA] + d.to.s / sp : Infinity;
+      const cb = reachB ? cost[atB] + (ts.length - d.to.s) / sp : Infinity;
+      let cur = ca <= cb ? atA : atB;
       this.accTime += Math.min(ca, cb) * d.trips;
       this.accTrips += d.trips;
       this.add(ts.id, d.trips);
@@ -400,7 +401,7 @@ export class TrafficModel {
         const p = parentNode[cur];
         const s = parentSeg[cur];
         if (clip) {
-          const node = net.nodes.get(cur);
+          const node = net.nodes.get(this.paths.nodeOf(cur));
           if (node && node.x >= clip.x0 && node.x < clip.x1 && node.z >= clip.z0 && node.z < clip.z1) break;
         }
         this.add(s, d.trips);

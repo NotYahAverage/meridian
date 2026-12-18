@@ -1,3 +1,4 @@
+import { polyArea } from '../../core/geom2d';
 import type { ProceduralStyle, ServiceStyle, ZonedStyle } from '../buildings/Archetypes';
 import type { Movement } from '../style/Movements';
 
@@ -291,13 +292,13 @@ export const SERVICE_BY_ID = new Map(SERVICE_TYPES.map((s) => [s.id, s]));
 export const AREA_ROAD_REACH = 250;
 
 /** A building's service type, with a marked-out area's cost, upkeep and reach scaled to its size. */
-export function serviceOf(b: { typeId: string; hw: number; hd: number }): ServiceType | undefined {
+export function serviceOf(b: { typeId: string; hw: number; hd: number; outline?: number[] }): ServiceType | undefined {
   const st = SERVICE_BY_ID.get(b.typeId);
-  return st?.area === 'one' ? sizedType(st, b.hw, b.hd) : st;
+  return st?.area === 'one' ? sizedType(st, b.hw, b.hd, b.outline && polyArea(b.outline)) : st;
 }
 
-export function sizedType(st: ServiceType, hw: number, hd: number): ServiceType {
-  const k = (4 * hw * hd) / (st.w * st.d);
+export function sizedType(st: ServiceType, hw: number, hd: number, area = 4 * hw * hd): ServiceType {
+  const k = area / (st.w * st.d);
   // Open lawn is cheaper to lay out and look after per metre than the first lot.
   const price = k ** 0.7;
   return k <= 1.001 ? st : { ...st, cost: Math.round(st.cost * price), upkeep: Math.round(st.upkeep * price), radius: Math.round(st.radius + Math.max(0, Math.max(hw, hd) - st.w / 2)) };

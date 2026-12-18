@@ -56,8 +56,9 @@ describe('road network', () => {
     road(city, 700, 601, 700, 800);
     expect(city.roads.segments.size).toBe(3);
     const node = [...city.roads.nodes.values()].find((n) => n.segs.length === 3)!;
-    expect(city.layout.get(node.id)!.control).toBe('signal');
-    expect(city.signals.states.has(node.id)).toBe(true);
+    // A side street gives way to the avenue; lights need two main roads.
+    expect(city.layout.get(node.id)!.control).toBe('yield');
+    expect(city.signals.states.has(node.id)).toBe(false);
   });
 
   it('builds curved roads', () => {

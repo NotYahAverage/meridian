@@ -49,6 +49,9 @@ export class StreetNamer {
         case 'expressway':
           name = `Interstate ${this.rng.int(10, 99)}`;
           break;
+        case 'ramp':
+          name = `${root} Ramp`;
+          break;
         case 'lane':
           name = `${root} Lane`;
           break;

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { plannedLift } from '../../sim/roads/Overpass';
+import { overLift, plannedLift } from '../../sim/roads/Overpass';
 import type { City } from '../../sim/City';
 import type { LotFrame } from '../../sim/buildings/Spawner';
 import type { RoadPlan } from '../../sim/roads/RoadPlanner';
@@ -141,7 +141,7 @@ export class Ghost {
   showRoad(plan: RoadPlan): void {
     this.clearRoad();
     const g = new RoadGeo();
-    buildPreview(g, plan.poly, plan.type, this.city.terrain, plan.elevated, !!plan.oneway && canBeOneWay(plan.type), plan.raised ? plannedLift(this.city.roads, plan.start, plan.end, plan.poly.length) : undefined);
+    buildPreview(g, plan.poly, plan.type, this.city.terrain, plan.elevated, !!plan.oneway && canBeOneWay(plan.type), plan.raised ? plannedLift(this.city.roads, plan.start, plan.end, plan.poly.length) : plan.over.length ? overLift(plan.over) : undefined);
     if (!g.vertexCount) return;
     this.roadU.uGhostColor.value.copy(plan.valid ? OK : BAD);
     this.roadMesh = new THREE.Mesh(toBufferGeometry(g), this.roadMat);
@@ -150,7 +150,7 @@ export class Ghost {
     const pts: { x: number; z: number; kind: number }[] = [
       { x: plan.start.x, z: plan.start.z, kind: plan.start.kind === 'free' ? 0 : 1 },
       { x: plan.end.x, z: plan.end.z, kind: plan.end.kind === 'free' ? 0 : 1 },
-      ...plan.events.map((e) => ({ x: e.x, z: e.z, kind: 2 })),
+      ...plan.events.filter((e) => e.kind !== 'cut').map((e) => ({ x: e.x, z: e.z, kind: 2 })),
     ];
     this.setMarkers(pts, plan.valid);
   }
@@ -190,13 +190,13 @@ export class Ghost {
     const st = SERVICE_BY_ID.get(typeId);
     if (!st && !design) return;
     const lots = Array.isArray(frame) ? frame : [frame];
-    const key = `${typeId}|${lots.map(({ obb: o }) => `${o.cx.toFixed(1)},${o.cz.toFixed(1)},${o.hw.toFixed(1)},${o.hd.toFixed(1)},${o.angle.toFixed(3)}`).join('|')}`;
+    const key = `${typeId}|${lots.map(({ obb: o }) => `${o.poly?.join() ?? ''},${o.cx.toFixed(1)},${o.cz.toFixed(1)},${o.hw.toFixed(1)},${o.hd.toFixed(1)},${o.angle.toFixed(3)}`).join('|')}`;
     this.bldU.uGhostColor.value.copy(valid ? OK : BAD);
     if (key === this.bldKey) return;
     this.clearBuilding();
     this.bldKey = key;
     const spec = design ?? { style: st!.style, floors: 2, level: 1, look: undefined };
-    const parts = lots.map(({ obb: o, y }) => ({ geo: generateBuilding({ style: spec.style as never, w: o.hw * 2, d: o.hd * 2, floors: spec.floors, level: spec.level, seed: 4242, look: spec.look }, o.cx, o.cz, o.angle, y + 0.05), slot: -1, baseY: y }));
+    const parts = lots.map(({ obb: o, y, outline }) => ({ geo: generateBuilding({ style: spec.style as never, w: o.hw * 2, d: o.hd * 2, floors: spec.floors, level: spec.level, seed: 4242, look: spec.look, outline }, o.cx, o.cz, o.angle, y + 0.05), slot: -1, baseY: y }));
     this.bldMesh = new THREE.Mesh(mergeBuilt(parts), this.bldMat);
     this.bldMesh.renderOrder = 4;
     this.group.add(this.bldMesh);

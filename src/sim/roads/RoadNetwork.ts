@@ -153,7 +153,7 @@ export class RoadNetwork {
       trimB: 0,
       builtTick: opts.builtTick ?? 0,
       elevated: !!opts.elevated,
-      oneway: opts.oneway ?? 0,
+      oneway: type === 'ramp' ? opts.oneway || 1 : opts.oneway ?? 0,
       bikeLane: opts.bikeLane ?? 0,
       ring: !!opts.ring,
       raised: !!opts.raised,
@@ -187,6 +187,14 @@ export class RoadNetwork {
     const seg = this.getSegment(id);
     if (seg.oneway === oneway) return;
     seg.oneway = canBeOneWay(seg.type) ? oneway : 0;
+    this.emit({ kind: 'retype', seg, from: seg.type });
+  }
+
+  /** Carries a piece of highway on piers (an overpass). */
+  raise(id: number): void {
+    const seg = this.getSegment(id);
+    if (seg.raised) return;
+    seg.raised = true;
     this.emit({ kind: 'retype', seg, from: seg.type });
   }
 

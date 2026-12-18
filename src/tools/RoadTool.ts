@@ -2,7 +2,7 @@ import type * as THREE from 'three';
 import { type PolyPoint, pointAt } from '../core/geom2d';
 import { formatMoney, formatInt } from '../core/math';
 import { BIKE_LANE, type RoundaboutPreview, bikeLaneCost, buildRoad, buildRoundabout, canHaveBikeLane, cycleRoadDirection, previewRoad, previewRoundabout, setBikeLane, snap, upgradeCost, upgradeRoad } from '../sim/CityCommands';
-import type { RoadPlan, Snap } from '../sim/roads/RoadPlanner';
+import { type RoadPlan, type Snap, smoothControl, squareUp } from '../sim/roads/RoadPlanner';
 import { isFreeway, ROAD_TYPES, type RoadTypeId, canBeOneWay } from '../sim/roads/RoadTypes';
 import { roadUnlocked } from '../sim/progress/Progress';
 import { type CursorLabel, type PointerInfo, Tool } from './Tool';
@@ -52,6 +52,8 @@ export class RoadTool extends Tool {
 
   /** End of the last road built, for F to continue from. */
   private lastEnd: { x: number; z: number } | null = null;
+  /** The curve preview is carrying on from a dead end, so one click builds it. */
+  private carrying = false;
 
   activate(): void {
     this.reset();
@@ -116,7 +118,19 @@ export class RoadTool extends Tool {
       x = from.x + Math.cos(q) * len;
       z = from.z + Math.sin(q) * len;
     }
-    return snap(city, x, z, this.type, !e.ctrl);
+    const hit = snap(city, x, z, this.type, !e.ctrl);
+    // Nothing to connect to: ease a nearly straight or square road onto it. (Ramps shape themselves.)
+    if (hit.kind !== 'free' || !this.start || this.ctrl || e.shift || e.ctrl || this.type === 'ramp') return hit;
+    const ref = this.baseAngle(this.start);
+    if (ref === null) return hit;
+    const q = squareUp(this.start, hit, ref);
+    return snap(city, q.x, q.z, this.type);
+  }
+
+  /** The bend point: the one clicked, or in curve mode from a dead end the one that carries straight on from it. */
+  private bend(end: Snap, e: PointerInfo): { x: number; z: number } | null {
+    if (this.ctrl || this.mode !== 'curve' || e.ctrl) return this.ctrl;
+    return smoothControl(this.game.city!.roads, this.start!, end);
   }
 
   onMove(p: THREE.Vector3 | null, e: PointerInfo): void {
@@ -154,11 +168,9 @@ export class RoadTool extends Tool {
       this.plan = null;
       return;
     }
-    if (this.mode === 'curve' && !this.ctrl) {
-      this.plan = previewRoad(city, this.type, this.start, end, null, this.raised);
-    } else {
-      this.plan = previewRoad(city, this.type, this.start, end, this.ctrl, this.raised);
-    }
+    const ctrl = this.bend(end, e);
+    this.carrying = !this.ctrl && !!ctrl;
+    this.plan = previewRoad(city, this.type, this.start, end, ctrl, this.raised);
     this.plan.oneway = this.oneway;
     w.ghost.showRoad(this.plan);
   }
@@ -226,12 +238,13 @@ export class RoadTool extends Tool {
       this.game.audio.play('tick');
       return;
     }
-    if (this.mode === 'curve' && !this.ctrl) {
+    const ctrl = this.bend(s, e);
+    if (this.mode === 'curve' && !ctrl) {
       this.ctrl = { x: p.x, z: p.z };
       this.game.audio.play('tick');
       return;
     }
-    const plan = previewRoad(city, this.type, this.start, s, this.ctrl, this.raised);
+    const plan = previewRoad(city, this.type, this.start, s, ctrl, this.raised);
     plan.oneway = this.oneway;
     if (!plan.valid) {
       this.game.audio.play('error');
@@ -264,9 +277,9 @@ export class RoadTool extends Tool {
     }
   }
 
-  onKey(code: string): boolean {
+  onKey(code: string, e?: KeyboardEvent): boolean {
     // F: start the next road from the end of the last one.
-    if (this.game.keys.matches('roadContinue', code) && this.lastEnd && !this.start && (this.mode === 'straight' || this.mode === 'curve')) {
+    if (this.pressed('roadContinue', code, e) && this.lastEnd && !this.start && (this.mode === 'straight' || this.mode === 'curve')) {
       const city = this.game.city;
       if (!city) return false;
       this.start = snap(city, this.lastEnd.x, this.lastEnd.z, this.type);
@@ -276,8 +289,8 @@ export class RoadTool extends Tool {
       return true;
     }
     if (this.mode !== 'grid') return false;
-    if (this.game.keys.matches('brushSmaller', code) || this.game.keys.matches('brushBigger', code)) {
-      this.gridBlock = Math.max(GRID_MIN, Math.min(GRID_MAX, this.gridBlock + (this.game.keys.matches('brushSmaller', code) ? -8 : 8)));
+    if (this.pressed('brushSmaller', code, e) || this.pressed('brushBigger', code, e)) {
+      this.gridBlock = Math.max(GRID_MIN, Math.min(GRID_MAX, this.gridBlock + (this.pressed('brushSmaller', code, e) ? -8 : 8)));
       if (this.hover && this.lastPointer) this.gridPending = { p: this.hover.clone(), e: this.lastPointer };
       return true;
     }
@@ -447,13 +460,13 @@ export class RoadTool extends Tool {
       return { title: `Roundabout · ${Math.round(pv.r * 2)} m`, lines: pv.valid ? [`Cost ${formatMoney(pv.cost)}`] : [], error: pv.valid ? undefined : pv.error, good: pv.valid };
     }
     if (this.mode === 'grid') {
-      if (!this.gridA) return { title: `${rt.name} grid`, lines: ['Click the first corner', `Blocks ${this.gridBlock} m · [ ] to change`] };
+      if (!this.gridA) return { title: `${rt.name} grid`, lines: ['Click the first corner', `Blocks ${this.gridBlock} m · ${this.game.keys.label('brushSmaller')} ${this.game.keys.label('brushBigger')} to change`] };
       if (!this.gridB) return { title: `${rt.name} grid`, lines: ['Click to set one side (Shift snaps the angle)'] };
       const g = this.gridPlans;
       if (!g) return { title: `${rt.name} grid`, lines: ['Move the cursor out to set the depth'], error: 'Too small or too large' };
       return {
         title: `${rt.name} grid · ${g.nu} × ${g.nv} blocks`,
-        lines: [`Cost ${formatMoney(g.cost)} · blocks ${this.gridBlock} m ([ ])`, g.invalid.length ? `${g.invalid.length} street${g.invalid.length > 1 ? 's' : ''} blocked (red)` : 'Click to build'],
+        lines: [`Cost ${formatMoney(g.cost)} · blocks ${this.gridBlock} m (${this.game.keys.label('brushSmaller')} ${this.game.keys.label('brushBigger')})`, g.invalid.length ? `${g.invalid.length} street${g.invalid.length > 1 ? 's' : ''} blocked (red)` : 'Click to build'],
         good: g.valid.length > 0 && !g.invalid.length,
         error: g.valid.length ? undefined : 'No streets can be built here',
       };
@@ -484,7 +497,7 @@ export class RoadTool extends Tool {
       const s = this.cursorSnap;
       return { title: rt.name, lines: [s && s.kind !== 'free' ? 'Click to connect here' : 'Click to start a road', this.lastEnd ? `${this.game.keys.label('roadContinue')} to continue from the last road` : 'Hold Shift to snap angles'] };
     }
-    if (this.mode === 'curve' && !this.ctrl) {
+    if (this.mode === 'curve' && !this.ctrl && !this.carrying) {
       return { title: `${rt.name} · curve`, lines: ['Click to set the bend point'] };
     }
     const p = this.plan;

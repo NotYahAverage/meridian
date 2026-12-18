@@ -169,12 +169,12 @@ export class BusLineTool extends Tool {
     this.game.ui.openPanel('transit');
   }
 
-  onKey(code: string): boolean {
-    if (this.game.keys.matches('lineFinish', code)) {
+  onKey(code: string, e?: KeyboardEvent): boolean {
+    if (this.pressed('lineFinish', code, e)) {
       if (this.stops.length >= 2) this.finish();
       return true;
     }
-    if (this.game.keys.matches('lineUndo', code)) {
+    if (this.pressed('lineUndo', code, e)) {
       this.stops.pop();
       this.refresh();
       return true;
@@ -195,7 +195,7 @@ export class BusLineTool extends Tool {
     const n = this.stops.length;
     const lines = n === 0
       ? ['Click the stops in order', `New line ${formatMoney(BUS.lineCost)}`]
-      : [`${n} stop${n > 1 ? 's' : ''} · click the first stop or press Enter to finish`, 'Right-click removes the last stop'];
+      : [`${n} stop${n > 1 ? 's' : ''} · click the first stop or press ${this.game.keys.label('lineFinish')} to finish`, 'Right-click removes the last stop'];
     return { title: 'Bus Line', lines, error: this.error || undefined, good: !this.error && n >= 2 };
   }
 }
@@ -305,12 +305,12 @@ export class MetroLineTool extends Tool {
     this.game.ui.openPanel('transit');
   }
 
-  onKey(code: string): boolean {
-    if (this.game.keys.matches('lineFinish', code)) {
+  onKey(code: string, e?: KeyboardEvent): boolean {
+    if (this.pressed('lineFinish', code, e)) {
       if (this.stations.length >= 2) this.finish();
       return true;
     }
-    if (this.game.keys.matches('lineUndo', code)) {
+    if (this.pressed('lineUndo', code, e)) {
       this.stations.pop();
       this.refresh();
       return true;
@@ -332,7 +332,7 @@ export class MetroLineTool extends Tool {
     const pv = this.preview;
     const lines = n === 0
       ? ['Click metro stations in the order trains visit them']
-      : [`${n} station${n > 1 ? 's' : ''} · click the first station or press Enter to finish`, 'Right-click removes the last station'];
+      : [`${n} station${n > 1 ? 's' : ''} · click the first station or press ${this.game.keys.label('lineFinish')} to finish`, 'Right-click removes the last station'];
     if (n > 0 || this.hoverStation !== null) lines.push(`${pv.tunnel > 0 ? `New tunnel ${(pv.tunnel / 1000).toFixed(2)} km · ` : ''}Cost ${formatMoney(pv.cost)}`);
     return { title: 'Metro Line', lines, error: pv.error || undefined, good: !pv.error && n >= 2 };
   }

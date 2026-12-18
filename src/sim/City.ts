@@ -1,4 +1,5 @@
 import { EventBus } from '../core/EventBus';
+import type { Gate } from './shared';
 import { type Edition, NewsDesk } from './news/News';
 import { obbBounds } from '../core/geom2d';
 import { Rng } from '../core/rng';
@@ -127,6 +128,8 @@ export class City {
    * getting around) between frames in small steps, instead of a slice inside every tick.
    */
   jobsInFrames = false;
+  /** Set while the city is shared with other players (see sim/shared.ts). */
+  gate: Gate | null = null;
   /** Job steps owed (JOB_FINE per tick). */
   jobDebt = 0;
   /**
@@ -438,18 +441,31 @@ export class City {
     this.land.startAround(st.x, st.z, extra);
   }
 
-  /** Buys the next ring of land around the city. */
-  buyLandRing(): { ok: boolean; error?: string; cost?: number } {
-    const land = this.land;
-    if (!land.nextRing) return { ok: false, error: 'The city already owns the whole map' };
-    const cost = land.price;
-    if (!this.economy.spend(cost, 'Construction')) return { ok: false, error: 'Not enough money' };
-    // Streets along the old border can now be zoned on the new side.
-    const h = LAND_TILE / 2 + 60;
-    for (const i of land.grantRing()) {
-      const c = Land.center(i);
-      this.pendingRects.push({ minX: c.x - h, minZ: c.z - h, maxX: c.x + h, maxZ: c.z + h });
+  /** What a neighbouring parcel costs: rises with the land owned; water, steep and wooded ground is cheaper; busy streets add a little. */
+  landPrice(i: number): number {
+    const t = this.terrain, c = Land.center(i);
+    let f = 0;
+    for (let a = -2; a <= 2; a++) {
+      for (let b = -2; b <= 2; b++) {
+        const x = c.x + (a * LAND_TILE) / 5, z = c.z + (b * LAND_TILE) / 5;
+        f += t.heightAt(x, z) < WATER_LEVEL + 0.6 || t.slopeAt(x, z) > 0.35 ? 0.35 : this.nature.countDisc(x, z, 60) > 25 ? 0.6 : 1;
+      }
     }
+    const h = LAND_TILE / 2;
+    const roads = Math.min(0.3, this.roads.segmentsIn(c.x - h, c.z - h, c.x + h, c.z + h).length * 0.01);
+    return Math.round((this.land.price * (f / 25) * (1 + roads)) / 1000) * 1000;
+  }
+
+  /** Buys one parcel next to the city's land. */
+  buyLand(i: number): { ok: boolean; error?: string; cost?: number } {
+    const land = this.land;
+    if (!land.isBuyable(i)) return { ok: false, error: 'That parcel is not next to your land' };
+    const cost = this.landPrice(i);
+    if (!this.economy.spend(cost, 'Construction')) return { ok: false, error: 'Not enough money' };
+    land.grant(i);
+    // Streets along the old border can now be zoned on the new side.
+    const c = Land.center(i), h = LAND_TILE / 2 + 60;
+    this.pendingRects.push({ minX: c.x - h, minZ: c.z - h, maxX: c.x + h, maxZ: c.z + h });
     this.processRoadChanges();
     return { ok: true, cost };
   }

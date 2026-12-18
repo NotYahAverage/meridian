@@ -117,6 +117,13 @@ export class GeoBuilder {
   private idx: number[] = [];
   readonly props: BuildingProp[] = [];
   maxY = 0;
+  /** Width of the sidewalk in front of the lot (a curb cut crosses it). */
+  sidewalk = 2.5;
+  /** Which side the nearest intersection is on: -1 left, +1 right, 0 unknown (drives keep away from it). */
+  corner = 0;
+  /** Side (-1/+1) of the nearest junction and the clear distance from this lot's edge to it (m). */
+  junction = 0;
+  junctionGap = Infinity;
 
   constructor(readonly w: number, readonly d: number, readonly rng: Rng) {}
 

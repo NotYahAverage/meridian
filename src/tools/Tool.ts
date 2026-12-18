@@ -43,6 +43,11 @@ export abstract class Tool {
   onWheel(_delta: number, _e: PointerInfo): boolean {
     return false;
   }
+  /** Does this key press trigger the action? */
+  protected pressed(action: string, code: string, e?: KeyboardEvent): boolean {
+    return this.game.keys.matches(action, code, { shift: e?.shiftKey, ctrl: e?.ctrlKey || e?.metaKey, alt: e?.altKey });
+  }
+
   update(_dt: number): void {}
   label(): CursorLabel | null {
     return null;

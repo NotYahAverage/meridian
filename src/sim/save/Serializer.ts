@@ -50,6 +50,7 @@ type BuildingRecord = [
   jobs: number, workers: number, garbage: number, happiness: number, landValue: number, problems: number,
   unhappyDays: number, fireHours: number, rezoneDays: number, district: number, efficiency: number, stock: number,
   movement?: number,
+  outline?: number[],
 ];
 
 export interface SaveData {
@@ -174,7 +175,7 @@ function* serializeSteps(city: City): Generator<void, SaveData, void> {
       b.segId, r3(b.segS), b.side, b.hhCap, b.households, b.residents,
       b.jobs, b.workers, r3(b.garbage), r3(b.happiness), r3(b.landValue), b.problems,
       b.unhappyDays, b.fireHours, b.rezoneDays, b.district, r3(b.efficiency), r3(b.stock),
-      ...(b.movement ? [b.movement] : []),
+      ...(b.outline ? [b.movement, b.outline.map(r3)] : b.movement ? [b.movement] : []),
     ] as BuildingRecord);
   }
   yield;
@@ -349,7 +350,7 @@ export function deserializeCity(raw: SaveData, opts: { flatTerrain?: number; ter
       seed: r[11], floors: r[12], level: r[13], state: r[14] as BuildingState, progress: r[15], buildDays: r[16], age: r[17],
       segId: r[18], segS: r[19], side: r[20], hhCap: r[21], households: r[22], residents: r[23],
       jobs: r[24], workers: r[25], garbage: r[26], happiness: r[27], landValue: r[28], problems: r[29],
-      unhappyDays: r[30], fireHours: r[31], rezoneDays: r[32], district: r[33], efficiency: r[34], stock: r[35], movement: r[36] ?? 0,
+      unhappyDays: r[30], fireHours: r[31], rezoneDays: r[32], district: r[33], efficiency: r[34], stock: r[35], movement: r[36] ?? 0, outline: r[37],
     });
     if (b.segId && !city.roads.segments.has(b.segId)) b.segId = 0;
     city.buildings.add(b);

@@ -294,10 +294,10 @@ function planNumbers(p: Principle, f: number, civ: CivState, kind: Plan['kind'],
 
 function prospectsFor(p: Principle): string[] {
   const out: string[] = [];
-  if (p.build) out.push(`Pilot facility: could become a new ${FUNCTION_LABEL[p.build]} you can build`);
-  if (p.mod) out.push(`Refined method: could change ${MODIFIER_LABEL[p.mod]} across the city`);
-  if (p.comp) out.push(`Refined material: ${COMPONENT_LABEL[p.comp]} for future buildings`);
-  out.push(`Theory: ${p.gives.map((t) => TAG_NAMES[t] ?? t).join(' and ')} — opens new lines of research`);
+  if (p.build) out.push(`New building: a ${FUNCTION_LABEL[p.build]} you can place in your city`);
+  if (p.mod) out.push(`City-wide improvement to ${MODIFIER_LABEL[p.mod]}`);
+  if (p.comp) out.push(`New material: ${COMPONENT_LABEL[p.comp]} for later research buildings`);
+  out.push(`New knowledge (${p.gives.map((t) => TAG_NAMES[t] ?? t).join(' and ')}): unlocks more experiments`);
   return out;
 }
 
@@ -604,12 +604,12 @@ export interface Odds {
 
 /** Chance of success and why, before the dice. */
 export function odds(plan: Plan, choices: Choice[], center: CenterInfo, civ: CivState, education: number, extra: [string, number][] = []): Odds {
-  const factors: [string, number][] = [['Base', 0.62], ['Difficulty', -plan.risk]];
-  factors.push([`Equipment level ${center.equipment}`, 0.06 * center.equipment]);
-  if (plan.field === center.field) factors.push(['Specialization', 0.1]);
+  const factors: [string, number][] = [['Starting chance', 0.62], ['How hard it is', -plan.risk]];
+  factors.push([`Lab equipment level ${center.equipment}`, 0.06 * center.equipment]);
+  if (plan.field === center.field) factors.push(["Lab's main field", 0.1]);
   else if (!reach(center).includes(plan.field)) factors.push(["Outside this lab's fields", -0.1]);
   const fieldWork = civ.discoveries.filter((d) => d.field === plan.field).length;
-  if (fieldWork) factors.push([`${fieldWork} earlier discover${fieldWork === 1 ? 'y' : 'ies'} in the field`, Math.min(0.15, 0.04 * fieldWork)]);
+  if (fieldWork) factors.push([`${fieldWork} earlier result${fieldWork === 1 ? '' : 's'} in this field`, Math.min(0.15, 0.04 * fieldWork)]);
   if (education > 0.05) factors.push(['Educated staff nearby', 0.1 * education]);
   for (const [k, v] of extra) if (v) factors.push([k, v]);
   for (const c of choices) if (c.option.risk) factors.push([c.option.label, -c.option.risk]);

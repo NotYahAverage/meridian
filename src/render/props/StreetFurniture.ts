@@ -33,6 +33,22 @@ const PLAN: Record<Frontage, { every: number; seq: Furniture[] }> = {
   park: { every: 17, seq: [Furniture.Bench, Furniture.Bench, Furniture.Bin] },
 };
 
+/** The street takes after the buildings on it: green styles plant, ornate ones seat, plain modern ones keep it sparse. */
+function tuned(plan: { every: number; seq: Furniture[] }, a?: { green: number; ornate: number; hand: number }): { every: number; seq: Furniture[] } {
+  if (!a) return plan;
+  let { every, seq } = plan;
+  if (a.green > 0.3) {
+    seq = seq.map((f) => (f === Furniture.Bin ? Furniture.Planter : f));
+    every *= 0.85;
+  }
+  if (a.ornate > 0.3) {
+    seq = seq.map((f) => (f === Furniture.Planter ? Furniture.Bench : f));
+    every *= 0.9;
+  }
+  if (a.hand < -0.3 && a.ornate <= 0) every *= 1.4;
+  return { every, seq };
+}
+
 function frontageOf(b: Building): Frontage | null {
   if (b.state !== BuildingState.Active && b.state !== BuildingState.Abandoned) return null;
   if (b.kind === 'zoned') {
@@ -73,14 +89,14 @@ export function furnitureFor(city: City, seg: RoadSegment, beside: Building[], o
   const terrain = city.terrain;
   for (const side of [1, -1]) {
     // Stretches of frontage on this side, in order along the road.
-    const runs: { a: number; b: number; f: Frontage; seed: number }[] = [];
+    const runs: { a: number; b: number; f: Frontage; seed: number; plan: { every: number; seq: Furniture[] } }[] = [];
     for (const b of beside) {
       if (b.side !== side) continue;
       const f = frontageOf(b);
-      if (f) runs.push({ a: Math.max(lo, b.segS - b.hw + 1.5), b: Math.min(hi, b.segS + b.hw - 1.5), f, seed: b.id });
+      if (f) runs.push({ a: Math.max(lo, b.segS - b.hw + 1.5), b: Math.min(hi, b.segS + b.hw - 1.5), f, seed: b.id, plan: tuned(PLAN[f], city.style.movementOf(b)?.axes) });
     }
     for (const run of runs) {
-      const plan = PLAN[run.f];
+      const plan = run.plan;
       // Line up on a grid along the road so neighbouring lots continue the same rhythm.
       let n = Math.ceil(run.a / plan.every);
       for (let s = n * plan.every; s <= run.b; s += plan.every, n++) {

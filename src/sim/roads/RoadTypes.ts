@@ -1,4 +1,4 @@
-export type RoadTypeId = 'lane' | 'street' | 'avenue' | 'boulevard' | 'parkway' | 'highway' | 'expressway';
+export type RoadTypeId = 'lane' | 'street' | 'avenue' | 'boulevard' | 'parkway' | 'highway' | 'expressway' | 'ramp';
 
 export interface RoadType {
   id: RoadTypeId;
@@ -222,12 +222,42 @@ export const ROAD_TYPES: Record<RoadTypeId, RoadType> = {
     edgeLines: true,
     lamps: 'median',
   }),
+  ramp: make({
+    id: 'ramp',
+    name: 'Highway Ramp',
+    description: 'One-lane, one-way slip road. Draw from a highway to a road to get off, or from a road to a highway to get on: traffic follows the drawing direction and merges without stopping.',
+    // Half a lane each way is one lane on a one-way road, which a ramp always is.
+    lanes: 0.5,
+    laneWidth: 4,
+    median: 0,
+    medianKind: 'paint',
+    gutter: 1.5,
+    sidewalk: 0,
+    verge: 1,
+    speed: 70 / 3.6,
+    capacityPerLane: 1600,
+    costPerMeter: 90,
+    upkeepPerMeter: 0.8,
+    zoning: false,
+    signals: false,
+    noise: 0.6,
+    unlockPopulation: 0,
+    freeway: false,
+    markings: 3,
+    edgeLines: true,
+    lamps: 'one',
+  }),
 };
+
+/** Road types that can front buildings and take stops (not highways or their ramps). */
+export function isCityRoad(type: RoadTypeId): boolean {
+  return !ROAD_TYPES[type].freeway && type !== 'ramp';
+}
 
 /** The pre-built regional highway; maintained by the region, not the city. */
 export const REGIONAL_ROAD_NAME = 'Meridian Expressway';
 
-export const ROAD_TYPE_LIST: RoadType[] = [ROAD_TYPES.lane, ROAD_TYPES.street, ROAD_TYPES.avenue, ROAD_TYPES.boulevard, ROAD_TYPES.parkway, ROAD_TYPES.highway, ROAD_TYPES.expressway];
+export const ROAD_TYPE_LIST: RoadType[] = [ROAD_TYPES.lane, ROAD_TYPES.street, ROAD_TYPES.avenue, ROAD_TYPES.boulevard, ROAD_TYPES.parkway, ROAD_TYPES.highway, ROAD_TYPES.expressway, ROAD_TYPES.ramp];
 
 /** Highway-class roads (highway, expressway). */
 export function isFreeway(type: RoadTypeId): boolean {

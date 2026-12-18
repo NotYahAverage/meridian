@@ -20,6 +20,8 @@ import { lotOBB } from '../sim/buildings/Buildings';
 import { City } from '../sim/City';
 import { generateBaseParallel } from '../sim/world/parallelTerrain';
 import { advanceJobs, finishTick, tickCity } from '../sim/CitySim';
+import { Coop } from '../net/coop';
+import { type Room, joinRoom, openRoom } from '../net/room';
 import { DAY_CYCLE_SECONDS, TICK_SECONDS } from '../sim/constants';
 
 /** Simulation time allowed per rendered frame (ms). */
@@ -108,7 +110,10 @@ export class Game {
   private tickAcc = 0;
   private lastFrame = performance.now();
   private autosaveTimer = AUTOSAVE_SECONDS;
-  private saving = false;
+  saving = false;
+  /** Set while this city is shared with other players. */
+  coop: Coop | null = null;
+  room: Room | null = null;
   /** Classic camera: Q / E presses waiting to become a tab switch (timer id) or a held turn (0). */
   private qeHold = new Map<string, number>();
   private orbit = 0;
@@ -168,6 +173,7 @@ export class Game {
       this.applyAudio();
     };
     window.addEventListener('pointerdown', unlock);
+    window.addEventListener('blur', () => this.cam.releaseKeys());
     window.addEventListener('keydown', unlock);
     this.applySettings();
     // The desktop window asks the game before it closes, so it can offer to save.
@@ -219,6 +225,9 @@ export class Game {
     mark('shaders', t);
     this.ui.loading.hide();
     this.ui.showMenu();
+    // An invite link opens straight on the join screen.
+    const invite = new URLSearchParams(location.search).get('room');
+    if (invite) this.ui.coop.open(invite.slice(0, 6).toUpperCase());
     this.lastFrame = performance.now();
     requestAnimationFrame(this.loop);
   }
@@ -334,7 +343,7 @@ export class Game {
     const city = new City({ name: opts.name, seed: opts.seed, preset: opts.preset, unlimitedMoney: opts.unlimited, terrainBase });
     this.ui.loading.progress('Planting forests…', 0.6);
     await nextFrame();
-    // A new city owns the land around its start; more can be bought a ring at a time.
+    // A new city owns the land around its start; more can be bought a parcel at a time.
     city.foundLand();
     this.attachCity(city);
     this.slotId = `city-${opts.seed}-${Date.now().toString(36)}`;
@@ -373,6 +382,7 @@ export class Game {
   }
 
   async toMenu(): Promise<void> {
+    this.leaveCoop();
     this.ui.loading.show('Returning to menu…', 0.4);
     await nextFrame();
     const demo = buildDemoCity(randomSeed() % 100000, (['coastal', 'lakes', 'highlands'] as MapPreset[])[Math.floor(Math.random() * 3)]);
@@ -484,6 +494,62 @@ export class Game {
     const cz = b.length ? b.reduce((a, x) => a + x.cz, 0) / b.length : city.startPoint.z;
     this.cam.jumpTo({ x: cx, z: cz, distance: 700, pitch: 0.95, yaw: 0.45 });
     this.ui.loading.hide();
+  }
+
+  // ── Shared cities ─────────────────────────────────────────────────────────
+
+  /** Opens this city to others. Returns the room code. */
+  async hostCoop(server: string, name: string): Promise<string> {
+    if (this.state !== 'playing' || !this.city) throw new Error('Open a city first');
+    return this.startCoop(await openRoom(server, name));
+  }
+
+  /** Returns the room code, or '' if the player chose to stay in their city. */
+  async joinCoop(server: string, code: string, name: string): Promise<string> {
+    // Joining replaces the open city, so offer to save one of your own first.
+    if (this.state === 'playing' && this.city && !(this.coop && !this.coop.isHost)) {
+      const choice = await this.ui.choose('Join a shared city', `Save ${this.city.name} before you go?`, [['cancel', 'Cancel', ''], ['discard', "Don't save", 'danger'], ['save', 'Save and join', 'primary']]);
+      if (choice === 'cancel' || (choice === 'save' && !(await this.save()))) return '';
+    }
+    return this.startCoop(await joinRoom(server, code, name));
+  }
+
+  private startCoop(room: Room): string {
+    this.leaveCoop();
+    const coop = new Coop(this, room.isHost, (m) => room.send(m), room.isOwner);
+    this.coop = coop;
+    this.room = room;
+    room.listen((m) => coop.receive(m), () => coop.receive({ t: 'end' }));
+    return room.code;
+  }
+
+  leaveCoop(): void {
+    this.coop?.stop('');
+  }
+
+  coopEnded(reason: string): void {
+    this.room?.close();
+    this.room = null;
+    this.coop = null;
+    if (reason) this.coopNotice(reason);
+  }
+
+  coopNotice(text: string): void {
+    this.ui.toasts.push({ severity: 'info', icon: 'people', title: 'Shared city', text });
+  }
+
+  /** The host's copy of the shared city, with this player's view and tool kept. */
+  async loadShared(save: SaveData): Promise<void> {
+    const was = this.state === 'playing' ? { view: { ...this.cam.goal }, speed: this.speed, hour: this.hour } : null;
+    const slot = this.slotId;
+    await this.loadData(save);
+    // The host keeps saving where they did; a guest never saves over a city of their own.
+    this.slotId = this.coop?.isHost ? slot : `city-shared-${save.city.seed}`;
+    if (was) {
+      this.cam.jumpTo(was.view);
+      this.setSpeed(was.speed);
+      this.hour = was.hour;
+    } else this.ui.coop.close();
   }
 
   exportSave(): void {
@@ -773,13 +839,15 @@ export class Game {
       if (code === 'Escape') this.ui.closeTopmost();
       return;
     }
+    if (['Space', 'Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(code)) e.preventDefault();
     if (is('save')) {
       e.preventDefault();
       void this.save();
       return;
     }
     if (this.photoMode) {
-      if (code === 'Escape' || is('photo')) return this.setPhotoMode(false);
+      if (code === 'Escape' || (is('photo') && !e.repeat)) return this.setPhotoMode(false);
+      if (is('camReset')) return this.cam.resetView();
       if (code === 'Enter' || code === 'NumpadEnter') return void this.savePhoto();
       if (is('pause')) return this.togglePause();
       this.cam.setKey(code, true);
@@ -818,7 +886,8 @@ export class Game {
       ['layerCycle', () => this.ui.cycleOverlay()],
     ];
     for (const [action, run] of actions) {
-      if (!is(action)) continue;
+      // Holding a key down must not flicker a toggle on and off.
+      if (!is(action) || (e.repeat && action !== 'layerCycle')) continue;
       run();
       return;
     }
@@ -851,21 +920,25 @@ export class Game {
     if (!city || !world) return;
     const playing = this.state === 'playing';
     const mult = playing ? SPEED_MULT[this.speed] : 0.6;
+    this.coop?.pump();
     if (playing && mult > 0 && !this.saving) {
+      // In a shared city the guests' clock is the host's: ticks arrive with its messages.
+      if (this.coop && !this.coop.isHost) this.tickAcc = 0;
       this.tickAcc += dt * mult;
       // At most ~10 ms of simulation per frame: in a huge city the clock runs a little
       // slower than asked rather than the frame rate collapsing.
       let n = 0;
       const t0 = performance.now();
       while (this.tickAcc >= TICK_SECONDS && n < 8 && (n === 0 || performance.now() - t0 < SIM_BUDGET_MS)) {
-        tickCity(city);
+        if (this.coop) this.coop.tick();
+        else tickCity(city);
         this.tickAcc -= TICK_SECONDS;
         n++;
       }
       if (this.tickAcc >= TICK_SECONDS) this.tickAcc = Math.min(this.tickAcc, TICK_SECONDS);
       // Heavy background work in small steps, so a tick never makes a long frame (and none at
       // all in the frame a tick has just run in).
-      if (n === 0) advanceJobs(city, JOBS_BUDGET_MS);
+      if (n === 0 && !this.coop) advanceJobs(city, JOBS_BUDGET_MS);
       if (this.settings.dayNight) {
         this.hour = (this.hour + (dt * mult * 24) / DAY_CYCLE_SECONDS) % 24;
         // Daytime only: just after sunrise to just before sunset, round and round.
@@ -874,7 +947,8 @@ export class Game {
       this.autosaveTimer -= dt;
       if (this.autosaveTimer <= 0) {
         this.autosaveTimer = AUTOSAVE_SECONDS;
-        if (this.settings.autosave) void this.autosave();
+        // The shared city is the host's to keep; guests can still save a copy by hand.
+        if (this.settings.autosave && !(this.coop && !this.coop.isHost)) void this.autosave();
       }
     }
     if (!playing) {
@@ -887,7 +961,8 @@ export class Game {
     }
     this.updateLargeCityMode(dt);
     city.live.update(dt, mult, this.hour);
-    city.disasters.enabled = !!this.settings.disasters;
+    // Disasters run on each computer's own frame timing, so shared cities go without.
+    city.disasters.enabled = !!this.settings.disasters && !this.coop;
     city.disasters.update(dt * Math.min(mult, 3));
     this.updateFollow();
     const h = this.renderer.size.height;

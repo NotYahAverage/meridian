@@ -12,6 +12,9 @@ import { CursorLabelView, SaveStatus, MilestoneBanner, Toasts, Toolbar, Tooltip,
 import { icon } from './icons';
 import { Inspector } from './Inspector';
 import { ControlsDialog } from './ControlsDialog';
+import { CoopDialog } from './CoopDialog';
+import { FriendsDialog } from './FriendsDialog';
+import { InviteBanner } from './InviteBanner';
 import { DiscoveryDialog, ResearchDialog } from './ResearchDialog';
 import { ResearchTracker } from './ResearchTracker';
 import { DesignStudio } from './DesignStudio';
@@ -92,6 +95,8 @@ export class UI {
   readonly scenarioResult: ScenarioResult;
   readonly newspaper: NewspaperDialog;
   readonly saveLoad: SaveLoadDialog;
+  readonly coop: CoopDialog;
+  readonly friends: FriendsDialog;
   readonly settings: SettingsDialog;
   readonly help: ControlsDialog;
   readonly research: ResearchDialog;
@@ -149,6 +154,8 @@ export class UI {
     this.saveLoad = new SaveLoadDialog(game);
     this.settings = new SettingsDialog(game);
     this.help = new ControlsDialog(game);
+    this.coop = new CoopDialog(game);
+    this.friends = new FriendsDialog(game);
     this.research = new ResearchDialog(game);
     this.studio = new DesignStudio(game);
     this.discovery = new DiscoveryDialog(game);
@@ -158,7 +165,7 @@ export class UI {
     this.saveStatus = new SaveStatus(() => this.hud);
     this.perf = new PerfMeter(game);
     this.chapters = new ChaptersDialog(game);
-    this.modals = [this.newCity, this.scenarios, this.scenarioResult, this.newspaper, this.saveLoad, this.settings, this.help, this.chapters, this.research, this.studio, this.discovery, this.pause, this.confirmDialog, this.choiceDialog];
+    this.modals = [this.newCity, this.scenarios, this.scenarioResult, this.newspaper, this.saveLoad, this.settings, this.help, this.coop, this.friends, this.chapters, this.research, this.studio, this.discovery, this.pause, this.confirmDialog, this.choiceDialog];
     this.topbar = new TopBar(game);
     this.toolbar = new Toolbar(game);
     this.toasts = new Toasts(game);
@@ -189,13 +196,13 @@ export class UI {
     // Rail: construction tools come from the toolbar; analysis and information follow.
     const tb = this.toolbar;
     tb.addRailCaption('City');
-    tb.addRailButton('analysis', 'layers', 'Analysis', 'Map layers: traffic, land value, pollution, coverage… (L) · Tab cycles layers', () => this.togglePanel('overlays'));
-    tb.addRailButton('info', 'stats', 'City Info', 'Statistics, budget, policies, districts, goals (I)', () => this.toggleCityInfo());
+    tb.addRailButton('analysis', 'layers', 'Analysis', 'Map layers: traffic, land value, pollution, coverage…', () => this.togglePanel('overlays'), 'layers');
+    tb.addRailButton('info', 'stats', 'City Info', 'Statistics, budget, policies, districts, goals', () => this.toggleCityInfo(), 'cityInfo');
     tb.addRailButton('design', 'brush', 'Design', 'Design Studio: describe a building in your own words and your architects will design it', () => (this.studio.isOpen ? this.studio.close() : this.studio.open()));
-    tb.addRailButton('research', 'flask', 'Utility Labs', 'Utility research: labs, experiments and discoveries for power, water and waste', () => (this.research.isOpen ? this.research.close() : this.research.open()));
+    tb.addRailButton('research', 'flask', 'Research', 'Research: pay for experiments that give new power, water and waste buildings and city-wide bonuses', () => (this.research.isOpen ? this.research.close() : this.research.open()));
     tb.addRailGap('rail-spacer');
-    tb.addRailButton('news', 'news', 'News', 'City newspaper (N)', () => this.newspaper.open());
-    tb.addRailButton('photo', 'photo', 'Photo', 'Photo mode (P)', () => this.game.setPhotoMode(true));
+    tb.addRailButton('news', 'news', 'News', 'City newspaper', () => this.newspaper.open(), 'news');
+    tb.addRailButton('photo', 'photo', 'Photo', 'Photo mode', () => this.game.setPhotoMode(true), 'photo');
     this.legend = h('div', { class: 'legend-box hidden' });
     this.labels = h('div', { class: 'district-labels' });
     this.tracker = new ResearchTracker(game);
@@ -204,14 +211,16 @@ export class UI {
     this.hud = h('div', { class: 'hud hidden' }, this.streets.el, this.labels, this.bubbles.el, this.chrome, this.cursor.el);
     this.applyScale();
     window.addEventListener('resize', () => this.applyScale());
-    root.append(this.hud, this.coach.ring, this.coach.bubble, this.guide.ring, this.guide.pin, this.guide.card, this.menu.el, ...this.modals.map((m) => m.el), this.loading.el, this.tooltip.el);
+    root.append(this.hud, this.coach.ring, this.coach.bubble, this.guide.ring, this.guide.pin, this.guide.card, this.menu.el, new InviteBanner(game).el, ...this.modals.map((m) => m.el), this.loading.el, this.tooltip.el);
   }
 
-  private photoHint = h('div', { class: 'photo-hint hidden' }, h('b', null, 'Photo mode'), ' · drag and scroll to frame the shot · ', h('kbd', null, 'Enter'), ' save picture · ', h('kbd', null, 'P'), ' or ', h('kbd', null, 'Esc'), ' exit');
+  private photoKey = h('kbd', null, 'P');
+  private photoHint = h('div', { class: 'photo-hint hidden' }, h('b', null, 'Photo mode'), ' · drag and scroll to frame the shot · ', h('kbd', null, 'Enter'), ' save picture · ', this.photoKey, ' or ', h('kbd', null, 'Esc'), ' exit');
   private photoFlash = h('div', { class: 'photo-flash' });
 
   /** Hides every interface element except a small hint. */
   setPhotoMode(on: boolean): void {
+    this.photoKey.textContent = this.game.keys.label('photo');
     if (!this.photoHint.isConnected) this.root.append(this.photoHint, this.photoFlash);
     this.hud.classList.toggle('hidden', on);
     this.coach.ring.classList.add('hidden');

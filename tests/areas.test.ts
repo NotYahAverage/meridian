@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { buildingsCutOffBy, bulldozeRoad, placeArea, previewArea } from '../src/sim/CityCommands';
+import { buildingsCutOffBy, bulldozeRoad, fitOutline, placeArea, placeOutline, previewArea, previewOutline } from '../src/sim/CityCommands';
+import { polyArea } from '../src/core/geom2d';
+import { deserializeCity, serializeCity } from '../src/sim/save/Serializer';
 import { SERVICE_BY_ID, serviceOf } from '../src/sim/services/ServiceTypes';
 import { makeCity, road } from './helpers';
 
@@ -40,5 +42,26 @@ describe('areas', () => {
     expect(buildingsCutOffBy(city, b.segId)).toContain(b);
     bulldozeRoad(city, b.segId);
     expect(city.buildings.get(b.id)!.segId).toBe(0);
+  });
+
+  it('fits a park to a road-bounded block, keeps its shape through a save, and leaves open ground alone', () => {
+    const city = setup();
+    road(city, 1100, 1000, 1100, 1200);
+    road(city, 1100, 1200, 1400, 1150);
+    road(city, 1400, 1150, 1400, 1000);
+    expect(fitOutline(city, 1250, 900)).toBeNull();
+    const pts = fitOutline(city, 1250, 1080)!;
+    // A trapezoid about 300 m wide and 150 to 200 m deep, less the roads round it.
+    expect(polyArea(pts)).toBeGreaterThan(40_000);
+    expect(polyArea(pts)).toBeLessThan(54_000);
+    // Four sides, give or take a point where the roads bend: no stair steps.
+    expect(pts.length / 2).toBeLessThan(12);
+    expect(previewOutline(city, 'central_park', pts).error).toBeUndefined();
+    const [b] = placeOutline(city, 'central_park', pts).buildings!;
+    expect(b.outline!.length).toBe(pts.length);
+    const loaded = deserializeCity(serializeCity(city)).buildings.get(b.id)!;
+    expect(loaded.outline!.length).toBe(pts.length);
+    // A boundary over a road is refused.
+    expect(previewOutline(city, 'central_park', [1450, 950, 1550, 950, 1550, 1050, 1450, 1050]).error).toBe('Overlaps a road');
   });
 });

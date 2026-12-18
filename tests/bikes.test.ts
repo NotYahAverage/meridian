@@ -45,7 +45,7 @@ describe('cyclists', () => {
   it('stop at red lights like everyone else', () => {
     const city = town();
     road(city, 900, 1200, 1500, 1200, 'avenue');
-    road(city, 1200, 900, 1200, 1500);
+    road(city, 1200, 900, 1200, 1500, 'avenue');
     const node = city.roads.nearestNode(1200, 1200, 3)!;
     const st = city.signals.states.get(node.id)!;
     const north = pt(city, 1200, 1000).segId;

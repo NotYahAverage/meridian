@@ -11,7 +11,7 @@ export interface RoadUniforms {
 }
 
 const f = (v: number) => v.toFixed(3);
-const PARAMS = ROAD_TYPE_LIST.map((t) => `if (t == ${ROAD_TYPE_LIST.indexOf(t)}) { med = ${f(t.median / 2)}; lw = ${f(t.laneWidth)}; lanes = ${t.lanes}.0; ah = ${f(t.asphaltHalf)}; lstep = ${t.freeway ? '46.0' : '34.0'}; mk = ${t.markings}; edg = ${t.edgeLines ? '1.0' : '0.0'}; lmp = ${t.lamps === 'one' ? 0 : t.lamps === 'both' ? 1 : 2}; }`).join('\n  else ');
+const PARAMS = ROAD_TYPE_LIST.map((t) => `if (t == ${ROAD_TYPE_LIST.indexOf(t)}) { med = ${f(t.median / 2)}; lw = ${f(t.laneWidth)}; lanes = ${f(t.lanes)}; ah = ${f(t.asphaltHalf)}; lstep = ${t.freeway ? '46.0' : '34.0'}; mk = ${t.markings}; edg = ${t.edgeLines ? '1.0' : '0.0'}; lmp = ${t.lamps === 'one' ? 0 : t.lamps === 'both' ? 1 : 2}; }`).join('\n  else ');
 
 /** Road surface shader: asphalt, markings, crosswalks, sidewalks, lamp pools and overlays. */
 export function createRoadMaterial(u: RoadUniforms, ghost = false): THREE.MeshStandardMaterial {

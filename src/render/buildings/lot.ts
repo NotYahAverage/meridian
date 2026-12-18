@@ -3,6 +3,7 @@ import type { Rng } from '../../core/rng';
 import { VM } from '../../sim/traffic/Vehicles';
 import { type GeoBuilder, type Mat, P, type RGB, hex } from './BuildingKit';
 import { PAL, parapet, roofscape } from './architecture';
+import { carPark } from './site';
 
 export interface GenInput {
   style: StyleId;
@@ -11,8 +12,14 @@ export interface GenInput {
   floors: number;
   level: number;
   seed: number;
+  outline?: number[];
   /** Architectural movement to draw it in (classic look when absent). */
   look?: import('../../sim/style/Movements').Movement;
+  /** Road context: sidewalk width and the side the nearest intersection is on. */
+  sidewalk?: number;
+  corner?: number;
+  junction?: number;
+  junctionGap?: number;
 }
 
 export type Gen = (g: GeoBuilder, b: GenInput, r: Rng) => void;
@@ -60,14 +67,18 @@ export function bushes(g: GeoBuilder, r: Rng, n: number, x0: number, x1: number,
 }
 
 /** Parking lot with stall rows along x and some parked cars. */
-export function parking(g: GeoBuilder, r: Rng, x0: number, z0: number, x1: number, z1: number, fill: number, seed: number): void {
+export function parking(g: GeoBuilder, r: Rng, x0: number, z0: number, x1: number, z1: number, fill: number, seed: number, driveX?: number): void {
+  // Behind a building with no side drive there is no way in: leave it as grass.
+  if (driveX === undefined && z0 > 6) return;
+  // Roomy enough for a planned site (drive, aisles, spine, islands); otherwise the plain rows below.
+  if ((driveX !== undefined || x1 - x0 >= 22) && z1 - z0 >= 13) return carPark(g, r, x0, z0, x1, z1, fill, seed, driveX);
   g.ground(x0, z0, x1, z1, ASPH(seed), 0.05);
-  const rowDepth = 5.2;
-  const aisle = 6;
+  const rowDepth = 5.5;
+  const aisle = 7.3;
   for (let z = z0 + 0.4; z + rowDepth <= z1 + 0.1; z += rowDepth * 2 + aisle) {
     for (const rz of [z + rowDepth / 2, z + rowDepth + aisle + rowDepth / 2]) {
       if (rz + rowDepth / 2 > z1) continue;
-      for (let x = x0 + 1.4; x < x1 - 1.3; x += 2.6) {
+      for (let x = x0 + 1.4; x < x1 - 1.3; x += 2.7) {
         if (r.next() > fill) continue;
         const flip = rz > z + rowDepth ? Math.PI / 2 : -Math.PI / 2;
         g.prop({ kind: 'car', x, y: 0.05, z: rz, rot: flip + r.range(-0.04, 0.04), variant: r.pick([VM.sedan, VM.hatchback, VM.suv, VM.sedan]), color: r.pick(CAR_COLORS) });
@@ -86,7 +97,7 @@ export function fence(g: GeoBuilder, x0: number, z0: number, x1: number, z1: num
     const nx = bz - az, nz = ax - bx;
     const l = Math.hypot(nx, nz) || 1;
     const ox = (nx / l) * t, oz = (nz / l) * t;
-    g.quad([ax - ox, h, az - oz], [ax + ox, h, az + oz], [bx + ox, h, bz + oz], [bx - ox, h, bz - oz], [0, 1, 0], cap, [[0, 0], [0, 1], [1, 1], [1, 0]]);
+    g.quad([bx - ox, h, bz - oz], [bx + ox, h, bz + oz], [ax + ox, h, az + oz], [ax - ox, h, az - oz], [0, 1, 0], cap, [[1, 0], [1, 1], [0, 1], [0, 0]]);
   };
   if (sides[0]) run(x1, z0, x0, z0);
   if (sides[1]) run(x1, z1, x1, z0);

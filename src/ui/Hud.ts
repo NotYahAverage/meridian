@@ -355,10 +355,14 @@ export class Toolbar {
   }
 
   /** Extra rail buttons (analysis, city information…) added by the UI. */
-  addRailButton(id: string, ic: string, label: string, tip: string, onClick: () => void): HTMLButtonElement {
+  addRailButton(id: string, ic: string, label: string, tip: string, onClick: () => void, action?: string): HTMLButtonElement {
     const b = h('button', { class: 'rail-btn', 'data-tip': tip, 'data-cat': id, 'aria-label': label, onclick: onClick }, icon(ic, 20), h('span', null, label));
     this.buttons.set(id, b);
     this.rail.appendChild(b);
+    if (action) {
+      this.hints.push({ el: b, badge: h('kbd'), tip, action, numbered: false });
+      this.refreshKeyHints();
+    }
     return b;
   }
 
@@ -590,7 +594,7 @@ export class Toolbar {
         header(
           'Roads',
           this.modeBtn('Straight', 'straight', this.roadMode === 'straight', 'Click start and end points', () => { this.roadMode = 'straight'; this.activateRoad(); this.renderTray(); }),
-          this.modeBtn('Curved', 'curve', this.roadMode === 'curve', 'Click start, bend point, then end', () => { this.roadMode = 'curve'; this.activateRoad(); this.renderTray(); }),
+          this.modeBtn('Curved', 'curve', this.roadMode === 'curve', 'Click start, bend point, then end. From a dead end, one click carries the curve on (hold Ctrl to place the bend yourself)', () => { this.roadMode = 'curve'; this.activateRoad(); this.renderTray(); }),
           this.modeBtn('Grid', 'grid', this.roadMode === 'grid', 'Lay out a grid of streets: click two corners, then drag out the depth', () => { this.roadMode = 'grid'; this.activateRoad(); this.renderTray(); }),
           this.modeBtn('Upgrade', 'upgrade', this.roadMode === 'upgrade', 'Convert existing roads to the selected type', () => { this.roadMode = 'upgrade'; this.activateRoad(); this.renderTray(); }),
           this.modeBtn('Roundabout', 'roundabout', this.roadMode === 'roundabout', 'Click an intersection to turn it into a roundabout', () => { this.roadMode = 'roundabout'; this.activateRoad(); this.renderTray(); }),
@@ -624,7 +628,7 @@ export class Toolbar {
         const locked = roadUnlocked(rt.id, peak) ? undefined : `Unlocks at ${formatInt(rt.unlockPopulation)}`;
         items.appendChild(
           this.card({
-            icon: rt.id === 'lane' ? 'street' : rt.id === 'parkway' ? 'boulevard' : rt.id === 'expressway' ? 'highway' : rt.id,
+            icon: rt.id === 'lane' ? 'street' : rt.id === 'parkway' ? 'boulevard' : rt.id === 'expressway' || rt.id === 'ramp' ? 'highway' : rt.id,
             thumb: roadThumb(rt.id),
             title: rt.name,
             sub: `${formatMoney(rt.costPerMeter)}/m · ${rt.speedKmh} km/h`,
@@ -641,7 +645,7 @@ export class Toolbar {
       this.tray.appendChild(
         header(
           'Zoning',
-          this.modeBtn('Brush', 'brush', this.zoneMode === 'brush', 'Paint with a brush ([ ] resize)', () => { this.zoneMode = 'brush'; this.activateZone(); this.renderTray(); }),
+          this.modeBtn('Brush', 'brush', this.zoneMode === 'brush', `Paint with a brush (${this.game.keys.label('brushSmaller')} ${this.game.keys.label('brushBigger')} resize)`, () => { this.zoneMode = 'brush'; this.activateZone(); this.renderTray(); }),
           this.modeBtn('Fill street', 'fill', this.zoneMode === 'fill', 'Zone one whole side of a street', () => { this.zoneMode = 'fill'; this.activateZone(); this.renderTray(); }),
         ),
       );
@@ -672,7 +676,7 @@ export class Toolbar {
     } else if (this.open === 'terrain') {
       const tool = g.tools.terraform;
       const size = (label: string, r: number) =>
-        this.modeBtn(label, 'brush', tool.radius === r, `Brush ${r * 2} m across ([ ] to resize)`, () => { tool.radius = r; this.activateTerraform(); this.renderTray(); });
+        this.modeBtn(label, 'brush', tool.radius === r, `Brush ${r * 2} m across (${this.game.keys.label('brushSmaller')} ${this.game.keys.label('brushBigger')} to resize)`, () => { tool.radius = r; this.activateTerraform(); this.renderTray(); });
       this.tray.appendChild(header('Terrain', size('Small', 20), size('Medium', 40), size('Large', 80)));
       for (const m of TERRAFORM_MODES) {
         const c = m.color;
@@ -712,7 +716,7 @@ export class Toolbar {
           sub: `${formatMoney(BUS.lineCost)} · click stops in order`,
           active: g.tool.id === 'busLine',
           locked,
-          tip: tipBox('Bus Line', 'Click stops in the order buses visit them, then click the first stop again (or press Enter). Buses loop the route.', [['Cost', formatMoney(BUS.lineCost)], ['Per bus', `${formatMoney(BUS.upkeepPerBus)}/month`]]),
+          tip: tipBox('Bus Line', 'Click stops in the order buses visit them, then click the first stop again (or press ' + g.keys.label('lineFinish') + '). Buses loop the route.', [['Cost', formatMoney(BUS.lineCost)], ['Per bus', `${formatMoney(BUS.upkeepPerBus)}/month`]]),
           onClick: () => { g.setTool('busLine'); this.renderTray(); },
         }),
       );
@@ -799,7 +803,7 @@ function serviceTip(st: ServiceType, cost = st.cost): HTMLElement {
   if (st.tourism) rows.push(['Tourism', `up to ${formatMoney(st.tourism)}/month`]);
   if (st.kind === 'landmark') rows.push(['Leisure', `${st.radius} m radius`]);
   if (st.unique) rows.push(['Limit', 'One per city']);
-  if (st.area) rows.push(['Placement', st.area === 'one' ? 'Drag out any size' : 'Drag to fill an area']);
+  if (st.area) rows.push(['Placement', st.area === 'one' ? 'Click between roads or drag, then reshape' : 'Drag to fill an area']);
   return tipBox(st.name, st.description, rows);
 }
 

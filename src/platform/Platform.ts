@@ -168,6 +168,8 @@ export interface Settings {
   showIcons: boolean;
   tutorial: boolean;
   streetNames: boolean;
+  /** A notice at the top of the screen when someone invites you to build. */
+  inviteNotifications?: boolean;
   /** Rare tornadoes in spring and summer storms. */
   disasters: boolean;
   /** Scenarios the player has won. */
@@ -206,6 +208,7 @@ export const DEFAULT_SETTINGS: Settings = {
   showIcons: true,
   tutorial: true,
   streetNames: true,
+  inviteNotifications: true,
   disasters: false,
   scenariosWon: [],
   uiScale: 0,

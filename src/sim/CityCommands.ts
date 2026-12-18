@@ -1,13 +1,15 @@
-import { type OBB, type PolyPoint, obbBounds, obbIntersects, pointAt } from '../core/geom2d';
+import { type OBB, type PolyPoint, distanceToPolyEdge, obbBounds, obbIntersects, pointAt, pointInOBB, pointInPoly, polyArea, polysCross, projectOnPolyline } from '../core/geom2d';
+import { shared } from './shared';
 import { dredgeBerth } from './world/Terraform';
 import { formatInt } from '../core/math';
+import { liftHighway } from './roads/Highways';
 import type { City } from './City';
 import { type Building, lotOBB, newBuilding } from './buildings/Buildings';
 import { type LotFrame, lotFrame } from './buildings/Spawner';
 import { TRANSIT_UNLOCK, roadUnlocked, ZONE_UNLOCK } from './progress/Progress';
 import type { RoadNode, RoadSegment } from './roads/RoadNetwork';
 import { type RoadPlan, type Snap, planParams, planRoad, snapPoint, subCurveControl } from './roads/RoadPlanner';
-import { isFreeway, ROAD_TYPES, type RoadTypeId, canBeOneWay } from './roads/RoadTypes';
+import { isCityRoad, isFreeway, ROAD_TYPES, type RoadTypeId, canBeOneWay } from './roads/RoadTypes';
 import { AREA_ROAD_REACH, SERVICE_BY_ID, type ServiceType, serviceOf, sizedType } from './services/ServiceTypes';
 import { BUS, type BusStop, type TransitLine } from './transit/Transit';
 import { METRO_UNLOCK, type MetroLine } from './transit/Metro';
@@ -76,7 +78,7 @@ function inheritName(city: City, node: RoadNode, dir: { x: number; z: number }, 
   return null;
 }
 
-export function buildRoad(city: City, plan: RoadPlan): CommandResult & { segIds?: number[] } {
+function buildRoadNow(city: City, plan: RoadPlan): CommandResult & { segIds?: number[] } {
   if (!plan.valid) return err(plan.error ?? 'Invalid road');
   if (!roadUnlocked(plan.type, city.peakPopulation)) return err('Road type is locked');
   if (!city.economy.spend(plan.cost)) return err('Not enough money');
@@ -86,6 +88,7 @@ export function buildRoad(city: City, plan: RoadPlan): CommandResult & { segIds?
   const mids: RoadNode[] = [];
   for (const e of plan.events) {
     if (e.kind === 'node' && e.nodeId !== undefined && net.nodes.has(e.nodeId)) mids.push(net.getNode(e.nodeId));
+    else if (e.kind === 'cut') mids.push(net.addNode(e.x, e.z));
     else mids.push(resolveSnap(city, { kind: 'segment', x: e.x, z: e.z }));
   }
   const endNode = resolveSnap(city, plan.end);
@@ -102,13 +105,17 @@ export function buildRoad(city: City, plan: RoadPlan): CommandResult & { segIds?
   if (!name) name = city.namer.next(plan.type);
 
   const segIds: number[] = [];
+  const stops = [0, ...plan.events.map((e) => e.s), plan.length];
   for (let k = 0; k < nodes.length - 1; k++) {
     if (nodes[k].id === nodes[k + 1].id) continue;
+    const middle = (stops[k] + stops[k + 1]) / 2;
+    const raised = !!plan.raised || plan.over.some(([lo, hi]) => middle > lo && middle < hi);
     const ctrl = plan.curved ? subCurveControl(sx, sz, cx, cz, ex, ez, ts[k], ts[k + 1]) : undefined;
-    const oneway = plan.oneway && canBeOneWay(plan.type) ? 1 : 0;
-    const seg = net.addSegment(nodes[k].id, nodes[k + 1].id, plan.type, { ctrl, name, builtTick: city.clock.tick, elevated: plan.elevated, oneway, raised: !!plan.raised });
+    const oneway = plan.type === 'ramp' || (plan.oneway && canBeOneWay(plan.type)) ? 1 : 0;
+    const seg = net.addSegment(nodes[k].id, nodes[k + 1].id, plan.type, { ctrl, name, builtTick: city.clock.tick, elevated: plan.elevated, oneway, raised });
     segIds.push(seg.id);
   }
+  for (const l of plan.lifts) liftHighway(net, l.x, l.z, l.reach);
   city.processRoadChanges();
   city.events.emit('built', { x: (sx + ex) / 2, z: (sz + ez) / 2, kind: 'road' });
   return { ok: true, cost: plan.cost, segIds };
@@ -136,7 +143,7 @@ export function buildingsCutOffBy(city: City, segId: number): Building[] {
   return out;
 }
 
-export function bulldozeRoad(city: City, segId: number): CommandResult {
+function bulldozeRoadNow(city: City, segId: number): CommandResult {
   const seg = city.roads.segments.get(segId);
   if (!seg) return err('Road not found');
   const refund = roadRefund(city, seg);
@@ -162,13 +169,18 @@ export function upgradeCost(seg: RoadSegment, type: RoadTypeId): number {
   return Math.max(0, Math.round(seg.length * diff * 1.1));
 }
 
-export function upgradeRoad(city: City, segId: number, type: RoadTypeId): CommandResult {
+function upgradeRoadNow(city: City, segId: number, type: RoadTypeId): CommandResult {
   const raisedSeg = city.roads.segments.get(segId);
   if (raisedSeg?.raised && !isFreeway(type)) return err('Raised highways stay highways');
   const seg = city.roads.segments.get(segId);
   if (!seg) return err('Road not found');
   if (seg.type === type) return err('Already this road type');
   if (!roadUnlocked(type, city.peakPopulation)) return err(`Unlocks at ${formatInt(ROAD_TYPES[type].unlockPopulation)} population`);
+  if (type === 'ramp' || seg.type === 'ramp') return err('Ramps are built and removed, not converted');
+  // A highway has no intersections along it.
+  if (isFreeway(type) && !isFreeway(seg.type) && [seg.a, seg.b].some((id) => city.roads.getNode(id).segs.filter((s) => city.roads.getSegment(s).type !== 'ramp').length > 2)) {
+    return err('Highways have no intersections: remove the side roads first');
+  }
   const cost = upgradeCost(seg, type);
   if (!city.economy.spend(cost)) return err('Not enough money');
   city.roads.retypeSegment(segId, type);
@@ -196,7 +208,7 @@ export function bikeLaneCost(seg: RoadSegment, kind: 0 | 1 | 2): number {
 }
 
 /** Adds (or changes, or removes) bike lanes on a road. */
-export function setBikeLane(city: City, segId: number, kind: 0 | 1 | 2): CommandResult {
+function setBikeLaneNow(city: City, segId: number, kind: 0 | 1 | 2): CommandResult {
   const seg = city.roads.segments.get(segId);
   if (!seg) return err('Road not found');
   if (!canHaveBikeLane(seg)) return err(seg.ring ? 'Not on a roundabout' : `${ROAD_TYPES[seg.type].name}s have no room for bike lanes`);
@@ -210,10 +222,10 @@ export function setBikeLane(city: City, segId: number, kind: 0 | 1 | 2): Command
 }
 
 /** Cycles a road between two-way, one-way (a→b) and one-way (b→a). */
-export function cycleRoadDirection(city: City, segId: number): CommandResult & { oneway?: 0 | 1 | -1 } {
+function cycleRoadDirectionNow(city: City, segId: number): CommandResult & { oneway?: 0 | 1 | -1 } {
   const seg = city.roads.segments.get(segId);
   if (!seg) return err('Road not found');
-  if (!canBeOneWay(seg.type)) return err(`${ROAD_TYPES[seg.type].name}s are already divided`);
+  if (!canBeOneWay(seg.type)) return err(seg.type === 'ramp' ? 'Ramps are always one-way' : `${ROAD_TYPES[seg.type].name}s are already divided`);
   const next: 0 | 1 | -1 = seg.oneway === 0 ? 1 : seg.oneway === 1 ? -1 : 0;
   const cost = 150;
   if (!city.economy.spend(cost)) return err('Not enough money');
@@ -244,7 +256,7 @@ function flagRezoned(city: City, minX: number, minZ: number, maxX: number, maxZ:
   }
 }
 
-export function paintZone(city: City, x: number, z: number, radius: number, zone: Zone): CommandResult & { changed?: number } {
+function paintZoneNow(city: City, x: number, z: number, radius: number, zone: Zone): CommandResult & { changed?: number } {
   if (!zoneUnlocked(city, zone)) return err(`Unlocks at ${formatInt(ZONE_UNLOCK[zone])} population`);
   const changed = city.zones.paintCircle(x, z, radius, zone);
   if (changed) flagRezoned(city, x - radius - 40, z - radius - 40, x + radius + 40, z + radius + 40);
@@ -259,7 +271,7 @@ export function fillTarget(city: City, x: number, z: number): { seg: RoadSegment
 }
 
 /** Zones one whole side of the nearest street. */
-export function fillZone(city: City, x: number, z: number, zone: Zone): CommandResult & { changed?: number } {
+function fillZoneNow(city: City, x: number, z: number, zone: Zone): CommandResult & { changed?: number } {
   if (!zoneUnlocked(city, zone)) return err(`Unlocks at ${formatInt(ZONE_UNLOCK[zone])} population`);
   const t = fillTarget(city, x, z);
   if (!t) return err('Click near a street to fill along it');
@@ -283,7 +295,7 @@ export function previewPlacement(city: City, typeId: string, x: number, z: numbe
   const st = SERVICE_BY_ID.get(typeId);
   if (!st) throw new Error(`Unknown service ${typeId}`);
   const res: PlacementPreview = { valid: false, type: st, frame: null, conflicts: [] };
-  const hit = city.roads.nearestSegment(x, z, Math.max(st.w, st.d) + 30, (s) => !isFreeway(s.type) && !s.elevated);
+  const hit = city.roads.nearestSegment(x, z, Math.max(st.w, st.d) + 30, (s) => isCityRoad(s.type) && !s.elevated);
   if (!hit) {
     res.error = 'Must be placed next to a road';
     return res;
@@ -350,10 +362,13 @@ function groundProblem(city: City, o: OBB): string | undefined {
   if (!city.land.ownsRect(minX, minZ, maxX, maxZ)) return 'You don\'t own this land yet. Buy it in City Info → Land';
   const ca = Math.cos(o.angle), sa = Math.sin(o.angle);
   let lo = Infinity, hi = -Infinity;
-  for (let u = -1; u <= 1.001; u += 0.5) {
-    for (let v = -1; v <= 1.001; v += 0.5) {
+  // An outlined lot is sampled every few metres, and only inside its boundary.
+  const du = o.poly ? Math.min(0.5, 8 / o.hw) : 0.5, dv = o.poly ? Math.min(0.5, 8 / o.hd) : 0.5;
+  for (let u = -1; u <= 1.001; u += du) {
+    for (let v = -1; v <= 1.001; v += dv) {
       const px = o.cx + u * o.hw * ca - v * o.hd * sa;
       const pz = o.cz + u * o.hw * sa + v * o.hd * ca;
+      if (o.poly && !pointInPoly(o.poly, px, pz)) continue;
       if (city.terrain.isWater(px, pz, 0.3)) return 'Cannot build on water';
       const h = city.terrain.sampleBase(px, pz);
       lo = Math.min(lo, h);
@@ -376,7 +391,7 @@ function overlapProblem(city: City, o: OBB, conflicts: Building[], replacing = 0
   return undefined;
 }
 
-export function placeService(city: City, typeId: string, x: number, z: number, flip = false): CommandResult & { building?: Building } {
+function placeServiceNow(city: City, typeId: string, x: number, z: number, flip = false): CommandResult & { building?: Building } {
   const pv = previewPlacement(city, typeId, x, z, flip);
   if (!pv.valid || !pv.frame) return err(pv.error ?? 'Cannot place here');
   const st = pv.type;
@@ -405,6 +420,7 @@ function addService(city: City, st: ServiceType, f: LotFrame): Building {
     seed: Math.floor(city.rng.next() * 0x7fffffff),
     floors: st.floors ?? 2,
     level: st.look ? 3 : 1,
+    outline: f.outline,
     // A signature landmark is drawn in its movement's style.
     movement: st.movementId ?? 0,
     buildDays: st.category === 'parks' ? 1.5 : 2 + Math.min(st.look ? 24 : 8, st.cost / 12_000),
@@ -440,7 +456,7 @@ export function previewArea(city: City, typeId: string, ax: number, az: number, 
   const st = SERVICE_BY_ID.get(typeId);
   if (!st?.area) throw new Error(`${typeId} is not an area`);
   const res: AreaPreview = { valid: false, type: st, lots: [], conflicts: [], cost: 0 };
-  const usable = (s: RoadSegment) => !isFreeway(s.type) && !s.elevated;
+  const usable = (s: RoadSegment) => isCityRoad(s.type) && !s.elevated;
   const near = city.roads.nearestSegment(ax, az, AREA_ROAD_REACH * 2, usable);
   let angle = 0;
   if (near) {
@@ -496,8 +512,151 @@ export function previewArea(city: City, typeId: string, ax: number, az: number, 
   return res;
 }
 
-export function placeArea(city: City, typeId: string, ax: number, az: number, bx: number, bz: number): CommandResult & { buildings?: Building[] } {
-  const pv = previewArea(city, typeId, ax, az, bx, bz);
+/** The direction of the street nearest a point, which areas are squared to. */
+export function areaAngle(city: City, x: number, z: number): number {
+  const near = city.roads.nearestSegment(x, z, AREA_ROAD_REACH * 2, (s) => isCityRoad(s.type) && !s.elevated);
+  if (!near) return 0;
+  const p: PolyPoint = { x: 0, z: 0, tx: 0, tz: 0, i: 0 };
+  pointAt(near.seg.poly, near.proj.s, p);
+  return Math.atan2(p.tz, p.tx);
+}
+
+const FIT_CELL = 4;
+const FIT_HALF = AREA_MAX_SIDE / 2 / FIT_CELL;
+
+/** The outline (world x,z pairs) of the open ground around a point that roads close in, or null if they don't. */
+export function fitOutline(city: City, x: number, z: number): number[] | null {
+  const angle = areaAngle(city, x, z);
+  const ca = Math.cos(angle), sa = Math.sin(angle);
+  const world = (i: number, j: number): [number, number] => [x + i * FIT_CELL * ca - j * FIT_CELL * sa, z + i * FIT_CELL * sa + j * FIT_CELL * ca];
+  const n = 2 * FIT_HALF + 1;
+  const key = (i: number, j: number) => (j + FIT_HALF) * n + i + FIT_HALF;
+  const services = [...city.buildings.all.values()].filter((b) => b.kind === 'service').map(lotOBB);
+  const open = (i: number, j: number) => {
+    const [px, pz] = world(i, j);
+    const hit = city.roads.nearestSegment(px, pz, 40);
+    if (hit && hit.proj.dist < ROAD_TYPES[hit.seg.type].halfWidth + 4) return false;
+    return city.land.ownsRect(px, pz, px, pz) && !city.terrain.isWater(px, pz, 0.3) && !services.some((o) => pointInOBB(o, px, pz, 2));
+  };
+  if (!open(0, 0)) return null;
+  const inside = new Set([key(0, 0)]);
+  const todo: [number, number][] = [[0, 0]];
+  const seen = new Set(inside);
+  while (todo.length) {
+    const [i, j] = todo.pop()!;
+    for (const [a, b] of [[i + 1, j], [i - 1, j], [i, j + 1], [i, j - 1]]) {
+      // Reached the edge of the search: nothing closes this ground in.
+      if (Math.abs(a) >= FIT_HALF || Math.abs(b) >= FIT_HALF) return null;
+      const k = key(a, b);
+      if (seen.has(k)) continue;
+      seen.add(k);
+      if (!open(a, b)) continue;
+      inside.add(k);
+      todo.push([a, b]);
+    }
+  }
+  // The sides of filled cells that face empty ones, chained into loops; the longest is the outer edge.
+  const next = new Map<string, [number, number][]>();
+  const edge = (a: [number, number], b: [number, number]) => next.set(`${a}`, [...(next.get(`${a}`) ?? []), b]);
+  for (const k of inside) {
+    const i = (k % n) - FIT_HALF, j = Math.floor(k / n) - FIT_HALF;
+    if (!inside.has(key(i, j - 1))) edge([i, j], [i + 1, j]);
+    if (!inside.has(key(i + 1, j))) edge([i + 1, j], [i + 1, j + 1]);
+    if (!inside.has(key(i, j + 1))) edge([i + 1, j + 1], [i, j + 1]);
+    if (!inside.has(key(i - 1, j))) edge([i, j + 1], [i, j]);
+  }
+  let loop: [number, number][] = [];
+  for (const [from, tos] of next) {
+    while (tos.length) {
+      const run: [number, number][] = [];
+      let at = tos.pop()!;
+      run.push(at);
+      while (`${at}` !== from) {
+        const to = next.get(`${at}`)?.pop();
+        if (!to) break;
+        at = to;
+        run.push(at);
+      }
+      if (run.length > loop.length) loop = run;
+    }
+  }
+  // Cell corners sit half a cell out from the centres that were tested.
+  // Pull the stair-stepped cell corners onto the kerb line, so straight and curved sides come out clean.
+  const pts = loop.map(([i, j]) => kerbSnap(city, world(i - 0.5, j - 0.5)));
+  const simple = simplify([...pts, pts[0]], 1.2).slice(0, -1);
+  return simple.length >= 3 ? simple.flat() : null;
+}
+
+function kerbSnap(city: City, [x, z]: [number, number]): [number, number] {
+  const proj = { s: 0, dist: 0, x: 0, z: 0, side: 1 };
+  for (let pass = 0; pass < 2; pass++) {
+    for (const seg of city.roads.segmentsIn(x - 20, z - 20, x + 20, z + 20)) {
+      const edge = ROAD_TYPES[seg.type].halfWidth + 1;
+      projectOnPolyline(seg.poly, x, z, proj);
+      // Past the end of a segment the nearest point is its tip, which would drag corners inwards.
+      if (proj.dist > edge + 8 || proj.dist < 0.1 || proj.s < 0.01 || proj.s > seg.length - 0.01) continue;
+      x = proj.x + ((x - proj.x) * edge) / proj.dist;
+      z = proj.z + ((z - proj.z) * edge) / proj.dist;
+    }
+  }
+  return [x, z];
+}
+
+/** Douglas–Peucker: drops points within `tol` of the line through their neighbours. */
+function simplify(p: [number, number][], tol: number): [number, number][] {
+  if (p.length < 3) return p;
+  const [a, b] = [p[0], p[p.length - 1]];
+  let far = 0, at = 0;
+  for (let i = 1; i < p.length - 1; i++) {
+    const d = distanceToPolyEdge([...a, ...b], p[i][0], p[i][1]);
+    if (d > far) [far, at] = [d, i];
+  }
+  return far <= tol ? [a, b] : [...simplify(p.slice(0, at + 1), tol).slice(0, -1), ...simplify(p.slice(at), tol)];
+}
+
+/** A one-building area (a park) with the given boundary, as world x,z pairs. */
+export function previewOutline(city: City, typeId: string, pts: number[]): AreaPreview {
+  const st = SERVICE_BY_ID.get(typeId);
+  if (st?.area !== 'one') throw new Error(`${typeId} has no outline`);
+  const res: AreaPreview = { valid: false, type: st, lots: [], conflicts: [], cost: 0 };
+  const angle = areaAngle(city, pts[0], pts[1]);
+  const ca = Math.cos(angle), sa = Math.sin(angle);
+  const local: number[] = [];
+  for (let i = 0; i < pts.length; i += 2) local.push(pts[i] * ca + pts[i + 1] * sa, -pts[i] * sa + pts[i + 1] * ca);
+  const us = local.filter((_, i) => i % 2 === 0), vs = local.filter((_, i) => i % 2 === 1);
+  const u0 = Math.min(...us), u1 = Math.max(...us), v0 = Math.min(...vs), v1 = Math.max(...vs);
+  const cu = (u0 + u1) / 2, cv = (v0 + v1) / 2;
+  const o: OBB = { cx: cu * ca - cv * sa, cz: cu * sa + cv * ca, angle, hw: (u1 - u0) / 2, hd: (v1 - v0) / 2, poly: pts };
+  const outline = local.map((n, i) => (i % 2 ? n - v0 : n - cu));
+  const hit = city.roads.nearestSegment(o.cx, o.cz, AREA_ROAD_REACH + Math.max(o.hw, o.hd) * 2, (s) => isCityRoad(s.type) && !s.elevated);
+  const area = polyArea(pts);
+  let why: string | undefined;
+  if (city.peakPopulation < st.unlockPopulation) why = `Unlocks at ${formatInt(st.unlockPopulation)} population`;
+  else if (!hit) why = 'Too far from any road';
+  else if (area < 800) why = 'Too small for a park';
+  else if (Math.max(o.hw, o.hd) * 2 > AREA_MAX_SIDE) why = 'Too large';
+  else if (polysCross(pts, pts)) why = 'The boundary crosses itself';
+  if (hit) {
+    let sum = 0;
+    for (let i = 0; i < pts.length; i += 2) sum += city.terrain.sampleBase(pts[i], pts[i + 1]);
+    res.lots.push({ seg: hit.seg, s: hit.proj.s, side: 0, obb: o, y: sum / (pts.length / 2) + 0.2, outline });
+    why ??= groundProblem(city, o) ?? overlapProblem(city, o, res.conflicts);
+    res.cost = city.research.costOf(sizedType(st, o.hw, o.hd, area));
+  }
+  res.error = why ?? (!city.economy.canAfford(res.cost) ? 'Not enough money' : undefined);
+  res.valid = !res.error;
+  return res;
+}
+
+function placeAreaNow(city: City, typeId: string, ax: number, az: number, bx: number, bz: number): CommandResult & { buildings?: Building[] } {
+  return buildArea(city, previewArea(city, typeId, ax, az, bx, bz));
+}
+
+function placeOutlineNow(city: City, typeId: string, pts: number[]): CommandResult & { buildings?: Building[] } {
+  return buildArea(city, previewOutline(city, typeId, pts));
+}
+
+function buildArea(city: City, pv: AreaPreview): CommandResult & { buildings?: Building[] } {
   if (!pv.valid) return err(pv.error ?? 'Cannot place here');
   if (!city.economy.spend(pv.cost)) return err('Not enough money');
   for (const c of pv.conflicts) city.removeBuilding(c.id, 'replace');
@@ -525,7 +684,7 @@ export function previewPrototype(city: City, sketchId: string, x: number, z: num
   const c = sk.concept;
   const spec = protoSpec(c);
   const res: PrototypePreview = { valid: false, frame: null, conflicts: [], spec };
-  const hit = city.roads.nearestSegment(x, z, Math.max(c.w, c.d) + 30, (s) => !isFreeway(s.type) && !s.elevated && !s.ring);
+  const hit = city.roads.nearestSegment(x, z, Math.max(c.w, c.d) + 30, (s) => isCityRoad(s.type) && !s.elevated && !s.ring);
   if (!hit) {
     res.error = 'Must be placed next to a road';
     return res;
@@ -562,7 +721,7 @@ export function previewPrototype(city: City, sketchId: string, x: number, z: num
 }
 
 /** Builds a design from the sketchbook as a prototype; its trial starts when it opens. */
-export function placePrototype(city: City, sketchId: string, x: number, z: number, flip = false, replacing = 0): CommandResult & { building?: Building } {
+function placePrototypeNow(city: City, sketchId: string, x: number, z: number, flip = false, replacing = 0): CommandResult & { building?: Building } {
   const pv = previewPrototype(city, sketchId, x, z, flip, replacing);
   if (!pv.valid || !pv.frame) return err(pv.error ?? 'Cannot place here');
   const sk = city.design.sketches.find((k) => k.id === sketchId)!;
@@ -601,7 +760,7 @@ export function placePrototype(city: City, sketchId: string, x: number, z: numbe
 }
 
 /** Rebuilds a revised design on the lot of the prototype it revises. */
-export function rebuildPrototype(city: City, sketchId: string, trialId: number): CommandResult & { building?: Building } {
+function rebuildPrototypeNow(city: City, sketchId: string, trialId: number): CommandResult & { building?: Building } {
   const t = city.design.trial(trialId);
   const old = t ? city.buildings.get(t.buildingId) : undefined;
   if (!t || !old) return err('The earlier prototype is gone: build the new one somewhere else');
@@ -611,7 +770,7 @@ export function rebuildPrototype(city: City, sketchId: string, trialId: number):
   return placePrototype(city, sketchId, old.cx + old.hd * sa * 0.98, old.cz - old.hd * ca * 0.98, false, old.id);
 }
 
-export function bulldozeBuilding(city: City, id: number): CommandResult {
+function bulldozeBuildingNow(city: City, id: number): CommandResult {
   const b = city.buildings.get(id);
   if (!b) return err('Building not found');
   let refund = 0;
@@ -647,7 +806,7 @@ export interface StopPreview {
 /** Where a bus stop would go for a cursor position (snapped to the nearest curb). */
 export function previewStop(city: City, x: number, z: number): StopPreview {
   const res: StopPreview = { valid: false, s: 0, side: 1, x, z, tx: 1, tz: 0 };
-  const hit = city.roads.nearestSegment(x, z, 24, (s) => !isFreeway(s.type) && !s.elevated);
+  const hit = city.roads.nearestSegment(x, z, 24, (s) => isCityRoad(s.type) && !s.elevated);
   if (!hit) {
     res.error = 'Place bus stops along a road';
     return res;
@@ -675,7 +834,7 @@ export function previewStop(city: City, x: number, z: number): StopPreview {
   return res;
 }
 
-export function placeStop(city: City, x: number, z: number): CommandResult & { stop?: BusStop } {
+function placeStopNow(city: City, x: number, z: number): CommandResult & { stop?: BusStop } {
   const pv = previewStop(city, x, z);
   if (!pv.valid || !pv.seg) return err(pv.error ?? 'Cannot place a stop here');
   if (!city.economy.spend(BUS.stopCost)) return err('Not enough money');
@@ -684,7 +843,7 @@ export function placeStop(city: City, x: number, z: number): CommandResult & { s
   return { ok: true, cost: BUS.stopCost, stop };
 }
 
-export function removeStop(city: City, id: number): CommandResult {
+function removeStopNow(city: City, id: number): CommandResult {
   const st = city.transit.stops.get(id);
   if (!st) return err('Stop not found');
   city.transit.removeStop(id);
@@ -693,7 +852,7 @@ export function removeStop(city: City, id: number): CommandResult {
   return { ok: true, cost: -Math.round(BUS.stopCost * 0.5) };
 }
 
-export function createLine(city: City, stops: number[], name?: string): CommandResult & { line?: TransitLine } {
+function createLineNow(city: City, stops: number[], name?: string): CommandResult & { line?: TransitLine } {
   const unique = stops.filter((id, i) => city.transit.stops.has(id) && stops.indexOf(id) === i);
   if (unique.length < 2) return err('A bus line needs at least two stops');
   if (!city.economy.spend(BUS.lineCost)) return err('Not enough money');
@@ -701,13 +860,13 @@ export function createLine(city: City, stops: number[], name?: string): CommandR
   return { ok: true, cost: BUS.lineCost, line };
 }
 
-export function deleteLine(city: City, id: number): CommandResult {
+function deleteLineNow(city: City, id: number): CommandResult {
   if (!city.transit.lines.has(id)) return err('Line not found');
   city.transit.removeLine(id);
   return { ok: true };
 }
 
-export function setLineBuses(city: City, id: number, buses: number): CommandResult {
+function setLineBusesNow(city: City, id: number, buses: number): CommandResult {
   if (!city.transit.lines.has(id)) return err('Line not found');
   city.transit.setBuses(id, buses);
   return { ok: true };
@@ -767,7 +926,7 @@ export function previewRoundabout(city: City, x: number, z: number): RoundaboutP
 }
 
 /** Replaces a junction with a one-way ring (counter-clockwise: right-hand traffic). */
-export function buildRoundabout(city: City, x: number, z: number): CommandResult & { segIds?: number[] } {
+function buildRoundaboutNow(city: City, x: number, z: number): CommandResult & { segIds?: number[] } {
   const pv = previewRoundabout(city, x, z);
   if (!pv.valid || pv.nodeId === undefined) return err(pv.error ?? 'Cannot build a roundabout here');
   if (!city.economy.spend(pv.cost)) return err('Not enough money');
@@ -831,7 +990,7 @@ export const TREE_COST = 25;
 export const TREE_CLEAR_COST = 6;
 
 /** Plants up to `count` saplings at random free spots within a disc. */
-export function plantTrees(city: City, x: number, z: number, radius: number, count: number): CommandResult & { planted?: number } {
+function plantTreesNow(city: City, x: number, z: number, radius: number, count: number): CommandResult & { planted?: number } {
   const t = city.terrain;
   const nat = city.nature;
   const rng = nat.rng;
@@ -866,7 +1025,7 @@ export function plantTrees(city: City, x: number, z: number, radius: number, cou
 }
 
 /** Removes every tree within a disc. */
-export function clearTrees(city: City, x: number, z: number, radius: number): CommandResult & { removed?: number } {
+function clearTreesNow(city: City, x: number, z: number, radius: number): CommandResult & { removed?: number } {
   const n = city.nature.countDisc(x, z, radius);
   if (!n) return err('No trees here');
   const cost = n * TREE_CLEAR_COST;
@@ -892,7 +1051,7 @@ export function previewMetroLine(city: City, stations: number[], loop = true): {
   return { cost, tunnel, error: '' };
 }
 
-export function createMetroLine(city: City, stations: number[], name?: string): CommandResult & { line?: MetroLine } {
+function createMetroLineNow(city: City, stations: number[], name?: string): CommandResult & { line?: MetroLine } {
   const m = city.transit.metro;
   const unique = stations.filter((id, i) => m.station(id) && stations.indexOf(id) === i);
   if (unique.length < 2) return err('A metro line needs at least two stations');
@@ -903,14 +1062,45 @@ export function createMetroLine(city: City, stations: number[], name?: string): 
   return { ok: true, cost: pv.cost, line };
 }
 
-export function deleteMetroLine(city: City, id: number): CommandResult {
+function deleteMetroLineNow(city: City, id: number): CommandResult {
   if (!city.transit.metro.lines.has(id)) return err('Line not found');
   city.transit.metro.removeLine(id);
   return { ok: true };
 }
 
-export function setMetroTrains(city: City, id: number, trains: number): CommandResult {
+function setMetroTrainsNow(city: City, id: number, trains: number): CommandResult {
   if (!city.transit.metro.lines.has(id)) return err('Line not found');
   city.transit.metro.setTrains(id, trains);
   return { ok: true };
 }
+
+// ── Shared cities: every action above goes to the other players through these ──
+
+export const bulldozeRoad = shared('bulldozeRoad', bulldozeRoadNow);
+export const upgradeRoad = shared('upgradeRoad', upgradeRoadNow);
+export const setBikeLane = shared('setBikeLane', setBikeLaneNow);
+export const cycleRoadDirection = shared('cycleRoadDirection', cycleRoadDirectionNow);
+export const paintZone = shared('paintZone', paintZoneNow);
+export const fillZone = shared('fillZone', fillZoneNow);
+export const placeService = shared('placeService', placeServiceNow);
+export const placeArea = shared('placeArea', placeAreaNow);
+export const placeOutline = shared('placeOutline', placeOutlineNow);
+export const placePrototype = shared('placePrototype', placePrototypeNow);
+export const rebuildPrototype = shared('rebuildPrototype', rebuildPrototypeNow);
+export const bulldozeBuilding = shared('bulldozeBuilding', bulldozeBuildingNow);
+export const placeStop = shared('placeStop', placeStopNow);
+export const removeStop = shared('removeStop', removeStopNow);
+export const createLine = shared('createLine', createLineNow);
+export const deleteLine = shared('deleteLine', deleteLineNow);
+export const setLineBuses = shared('setLineBuses', setLineBusesNow);
+export const buildRoundabout = shared('buildRoundabout', buildRoundaboutNow);
+export const plantTrees = shared('plantTrees', plantTreesNow);
+export const clearTrees = shared('clearTrees', clearTreesNow);
+export const createMetroLine = shared('createMetroLine', createMetroLineNow);
+export const deleteMetroLine = shared('deleteMetroLine', deleteMetroLineNow);
+export const setMetroTrains = shared('setMetroTrains', setMetroTrainsNow);
+// A road plan holds computed geometry: send what it was drawn from and plan it again on the other side.
+export const buildRoad = shared('buildRoad', buildRoadNow, {
+  pack: ([p]) => [p.type, p.start, p.end, p.curved ? p.ctrl : null, !!p.raised, !!p.oneway],
+  unpack: (city, [type, start, end, ctrl, raised, oneway]): [RoadPlan] => [Object.assign(previewRoad(city, type, start, end, ctrl, raised), { oneway: oneway as boolean })],
+});

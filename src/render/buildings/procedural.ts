@@ -53,6 +53,8 @@ function panelRow(g: GeoBuilder, x0: number, x1: number, z0: number, z1: number,
   const n = [0, 0.94, -0.34] as [number, number, number];
   g.quad([x1, y + 0.4, z0], [x0, y + 0.4, z0], [x0, y + 0.4 + lift, z1], [x1, y + 0.4 + lift, z1], n, pm, [[0, 0], [x1 - x0, 0], [x1 - x0, z1 - z0], [0, z1 - z0]]);
   const leg = mat(0x8d9296, P.METAL, s);
+  // Its back.
+  g.quad([x1, y + 0.4 + lift, z1], [x0, y + 0.4 + lift, z1], [x0, y + 0.4, z0], [x1, y + 0.4, z0], [0, -0.94, 0.34], leg, [[0, 1], [1, 1], [1, 0], [0, 0]]);
   for (const x of [x0 + 0.4, x1 - 0.6]) g.box(x, z1 - 0.3, x + 0.2, z1 - 0.1, y, y + 0.4 + lift, leg, null);
 }
 
@@ -175,7 +177,10 @@ function drawModule(g: GeoBuilder, spec: ArchSpec, m: Module, r: Rng, s: number)
     }
     case 'cooling': {
       const R = w / 2;
-      g.lathe(x, z, [[R, y0], [R * 0.86, y0 + h * 0.25], [R * 0.66, y0 + h * 0.72], [R * 0.64, y0 + h * 0.86], [R * 0.72, y0 + h]], 28, mat(0xd6d4ce, P.CONCRETE, s));
+      const prof: [number, number][] = [[R, y0], [R * 0.86, y0 + h * 0.25], [R * 0.66, y0 + h * 0.72], [R * 0.64, y0 + h * 0.86], [R * 0.72, y0 + h]];
+      g.lathe(x, z, prof, 28, mat(0xd6d4ce, P.CONCRETE, s));
+      // Run backwards it draws the inside of the open tower.
+      g.lathe(x, z, prof.reverse(), 28, mat(0x8f8d87, P.CONCRETE, s));
       g.prop({ kind: 'steam', x, y: y0 + h, z, rot: 0, scale: 2.4 * (R / 12) });
       break;
     }
@@ -206,7 +211,7 @@ function drawModule(g: GeoBuilder, spec: ArchSpec, m: Module, r: Rng, s: number)
       break;
     case 'coilTower': {
       const R = w / 2;
-      for (let k = 0, y = y0; y < y0 + h - 1; k++, y += 1.6) g.cylinder(x, z, k % 2 ? R * 0.62 : R * 0.9, k % 2 ? R * 0.62 : R * 0.9, y, y + 1.6, 14, k % 2 ? steel : mat(0xb87333, P.METAL, s), null);
+      for (let k = 0, y = y0; y < y0 + h - 1; k++, y += 1.6) g.cylinder(x, z, k % 2 ? R * 0.62 : R * 0.9, k % 2 ? R * 0.62 : R * 0.9, y, y + 1.6, 14, k % 2 ? steel : mat(0xb87333, P.METAL, s), steel);
       g.lathe(x, z, [[0.01, y0 + h - 1], [R * 0.75, y0 + h], [R * 0.5, y0 + h + R * 0.7], [0.01, y0 + h + R]], 14, metal);
       break;
     }

@@ -15,6 +15,7 @@ import { CATEGORY_LABEL, IDEAS, IDEA_BY_ID, type IdeaCategory } from '../sim/des
 import { hashStr } from '../sim/research/Generate';
 import { AXES, WINDOW_TYPES } from '../sim/style/Movements';
 import { h } from './dom';
+import { type StyleDraft, copyStyle, styleEditor, stylePicture } from './StyleEditor';
 import { icon } from './icons';
 import { Modal } from './Menus';
 
@@ -55,6 +56,8 @@ export class DesignStudio extends Modal {
   private nameEdited = false;
   private timer = 0;
   private seen = -1;
+  /** The style open in the editor. */
+  private draft: StyleDraft | null = null;
   private els: {
     text?: HTMLTextAreaElement;
     chips?: HTMLElement;
@@ -104,7 +107,8 @@ export class DesignStudio extends Modal {
     const city = this.game.city;
     if (!this.isOpen || !city) return;
     // Don't rebuild a list under the pointer (keeps its buttons clickable); try again next frame.
-    const version = city.design.version + city.people.version * 100_000;
+    if (this.tab === 'styles' && this.draft) return;
+    const version = city.design.version + city.people.version * 100_000 + city.style.version * 10_000_000_000;
     if (version === this.seen) return;
     if ((this.tab === 'prototypes' || this.tab === 'styles' || this.tab === 'people') && this.body.matches(':hover')) return;
     this.seen = version;
@@ -118,7 +122,7 @@ export class DesignStudio extends Modal {
     this.els = {};
     const city = this.game.city;
     if (!city) return;
-    this.seen = city.design.version + city.people.version * 100_000;
+    this.seen = city.design.version + city.people.version * 100_000 + city.style.version * 10_000_000_000;
     const known = city.design.learned.size;
     const openPetitions = city.people.petitions.filter((p) => p.state === 'open').length;
     b.append(h('div', { class: 'rs-tabs', role: 'tablist' },
@@ -228,7 +232,7 @@ export class DesignStudio extends Modal {
         h('button', { class: 'icon-btn small', 'aria-label': 'Stop refining', 'data-tip': 'Stop refining', onclick: () => { this.refining = 0; this.render(); } }, icon('close', 13))),
       worst.length ? h('div', { class: 'tr-quotes' }, ...worst.map((r) => this.quote(r))) : null,
       ...v.advice.map((a) => h('div', { class: 'tr-advice-item' }, icon('info', 12), a)),
-      h('div', { class: 'hint small' }, 'Change the description or the cards, then build the revised version. It is tested for a month less, and people will notice what you fixed.'),
+      h('div', { class: 'hint small' }, 'Edit, then build again. Testing is a month shorter.'),
     );
   }
 
@@ -268,7 +272,7 @@ export class DesignStudio extends Modal {
     // Chips.
     const chips = this.els.chips;
     chips.innerHTML = '';
-    if (!this.input.text.trim() && !this.input.added.length) chips.append(h('div', { class: 'hint small' }, 'Start typing: materials, height, roofs, gardens, balconies, character… Your architects will tell you what they understood.'));
+    if (!this.input.text.trim() && !this.input.added.length) chips.append(h('div', { class: 'hint small' }, 'Describe it: materials, height, roof, gardens…'));
     for (const ch of c.chips) chips.append(this.chip(ch));
     for (const ch of c.locked) chips.append(this.chip(ch));
     // Notes and words it didn't know.
@@ -519,7 +523,7 @@ export class DesignStudio extends Modal {
   private renderTrials(b: HTMLElement): void {
     const city = this.game.city!;
     const trials = [...city.design.trials].reverse();
-    b.append(h('div', { class: 'hint' }, `Build a design from your sketchbook on a real street. Once it opens, residents, neighbours and passers-by have their say for one to five months, and then you get the verdict. Your architects can test ${MAX_ACTIVE_TRIALS} at a time.`));
+    b.append(h('div', { class: 'hint' }, `Build a design and residents judge it. ${MAX_ACTIVE_TRIALS} at a time.`));
     if (!trials.length) {
       b.append(h('div', { class: 'tr-empty' },
         h('div', null, 'No prototypes yet.'),
@@ -675,7 +679,15 @@ export class DesignStudio extends Modal {
     const city = this.game.city!;
     const d = city.design;
     const day = city.clock.day;
-    b.append(h('div', { class: 'hint' }, 'Adopted designs become styles. Each spreads outward from the street where it was tested: new buildings nearby take it up, and owners renovate older ones in it. The better people liked it, the faster it spreads and the happier the people living in it are.'));
+    if (this.draft) {
+      b.append(styleEditor(this.game, this.draft, () => {
+        this.draft = null;
+        this.render();
+      }));
+      return;
+    }
+    this.renderOwnStyles(b);
+    b.append(h('div', { class: 'hint' }, 'Adopted styles spread from where they were tested. Popular ones spread faster.'));
     const counts = d.styleCounts();
     const blend = city.style.blend();
     const share = (id: number) => blend.find((e) => e.movement.id === id)?.share ?? 0;
@@ -685,7 +697,7 @@ export class DesignStudio extends Modal {
       b.append(h('div', { class: 'ds-section' }, 'Movements'));
       b.append(h('div', { class: 'st-list' }, ...[...d.births].reverse().map((born) => this.movementCard(born, counts))));
     } else if (d.styles.length) {
-      b.append(h('div', { class: 'hint small' }, 'When the styles you adopt take hold (about a fifth of the city’s buildings) and point the same way, a movement is born: an architecture your city is known for, with a signature landmark of its own.'));
+      b.append(h('div', { class: 'hint small' }, 'Enough matching styles start a movement, with its own landmark.'));
     }
     const list = h('div', { class: 'st-list' });
     const local = city.style.movements[0];
@@ -742,6 +754,30 @@ export class DesignStudio extends Modal {
     b.append(list);
   }
 
+  /** The player's own styles: copy any style, change it, use it on buildings. */
+  private renderOwnStyles(b: HTMLElement): void {
+    const city = this.game.city!;
+    const all = city.style.movements;
+    const counts = city.design.styleCounts();
+    const edit = (draft: StyleDraft) => {
+      this.draft = draft;
+      this.render();
+    };
+    const from = h('select', { class: 'select', 'aria-label': 'Style to copy' }, ...all.map((m) => h('option', { value: String(m.id) }, m.name))) as HTMLSelectElement;
+    b.append(h('div', { class: 'ds-section' }, 'Your styles'),
+      h('div', { class: 'hint small' }, 'Copy any style, change it and save it as your own. To use it, select a building and pick it under Style.'),
+      h('div', { class: 'field-row se-copy' }, from, h('button', { class: 'btn', 'data-se': 'copy', onclick: () => edit(copyStyle(all[Number(from.value)])) }, icon('brush', 13), 'Copy and edit')),
+      h('div', { class: 'st-list' }, ...all.filter((m) => m.custom).map((m) => {
+        const img = h('img', { alt: '', draggable: 'false' }) as HTMLImageElement;
+        stylePicture(this.game, img, m);
+        return h('div', { class: 'st-card' }, img,
+          h('div', { class: 'st-main' }, h('b', null, m.name),
+            h('div', { class: 'st-stats' }, this.stat('Buildings', `${counts.get(m.id) ?? 0}`)),
+            h('div', { class: 'st-controls' }, h('button', { class: 'btn small', onclick: () => edit({ id: m.id, look: structuredClone(m) }) }, 'Edit'))));
+      })),
+    );
+  }
+
   /** Approval within each taste group. */
   private byGroup(by: Partial<Record<GroupId, number>>): HTMLElement {
     return h('div', { class: 'tr-groups' }, ...GROUPS.filter((g) => by[g.id] !== undefined).map((g) => {
@@ -759,7 +795,7 @@ export class DesignStudio extends Modal {
     const city = this.game.city!;
     const people = city.people;
     const shares = people.shares();
-    b.append(h('div', { class: 'hint' }, 'Every household belongs to one of six taste groups, each with its own idea of a good building. Build what a group likes and more of them move here; ignore them and they grumble, petition, protest, and in the end move away.'));
+    b.append(h('div', { class: 'hint' }, 'Build what a group likes and more of them move in.'));
     const live = people.petitions.filter((p) => p.state === 'open' || p.state === 'promised');
     if (live.length) {
       b.append(h('div', { class: 'ds-section' }, 'Petitions'));
@@ -929,7 +965,7 @@ export class DesignStudio extends Modal {
   private renderIdeas(b: HTMLElement): void {
     const city = this.game.city!;
     const learned = city.design.learned;
-    b.append(h('div', { class: 'hint' }, 'Your architects learn new ideas from what happens in your city. Every city’s history gives it a different toolbox.'));
+    b.append(h('div', { class: 'hint' }, 'Events in your city unlock new ideas.'));
     const found = city.design.found;
     b.append(h('div', { class: 'ds-section' }, `Combos · ${found.size}/${COMBOS.length}`));
     b.append(h('div', { class: 'ds-idea-grid' }, ...COMBOS.map((c) => {

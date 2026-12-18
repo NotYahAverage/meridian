@@ -2,7 +2,7 @@ import { type PolyPoint, pointAt } from '../../core/geom2d';
 import { nodeLift, raisedLift } from '../roads/Overpass';
 import type { RoadLayout } from '../roads/RoadLayout';
 import type { RoadNetwork, RoadSegment } from '../roads/RoadNetwork';
-import { ROAD_TYPES, laneOffset, onewayLaneOffset, segmentCapacity } from '../roads/RoadTypes';
+import { ROAD_TYPES, isFreeway, laneOffset, onewayLaneOffset, segmentCapacity } from '../roads/RoadTypes';
 import { CROSSWALK_INSET, hasCrosswalk } from '../walk/WalkNetwork';
 import type { Terrain } from '../world/Terrain';
 import type { Route, RouteLeg } from './Pathfinder';
@@ -107,6 +107,8 @@ interface Junction {
   waitT: Float32Array;
   signal: boolean;
   roundabout: boolean;
+  /** Ramps leaving or joining a highway: its own traffic never stops or gives way. */
+  merge: boolean;
   /** Direction of each arm, away from the junction. */
   dx: Float32Array;
   dz: Float32Array;
@@ -699,7 +701,7 @@ export class Vehicles {
 
   private buildJunction(node: number): Junction | null {
     const lay = this.layout.get(node);
-    if (!lay || lay.kind !== 'junction' || lay.arms.length < 3) return null;
+    if (!lay || (lay.kind !== 'junction' && lay.kind !== 'merge') || lay.arms.length < 3) return null;
     const net = this.net;
     const n = lay.arms.length;
     const segs = lay.arms.map((a) => a.segId);
@@ -710,9 +712,12 @@ export class Vehicles {
     const waitT = new Float32Array(M);
     const signal = lay.control === 'signal';
     const roundabout = lay.control === 'roundabout';
+    const merge = lay.merge;
     // The major road at junctions without lights: the two biggest arms (the straightest pair among equals).
     const major = new Uint8Array(n);
-    if (!signal) {
+    if (merge) {
+      for (let a = 0; a < n; a++) major[a] = net.segments.get(segs[a])!.type === 'ramp' ? 0 : 1;
+    } else if (!signal) {
       if (roundabout) {
         for (let a = 0; a < n; a++) major[a] = net.segments.get(segs[a])?.ring ? 1 : 0;
       } else {
@@ -747,11 +752,14 @@ export class Vehicles {
         const sb = net.segments.get(segs[b])!;
         const dirOut = lay.arms[b].atA ? 1 : -1;
         if (a === b || !inOk || !(sb.oneway === 0 || sb.oneway === dirOut)) continue;
+        // Alongside a highway there's no turning back.
+        if (merge && merge.get(segs[b])!.leave !== merge.get(segs[a])!.arrive) continue;
         // Turn direction from the lane tangents.
         this.lanePos(sa, dirIn, 0, sa.length - this.exitTrim(sa, { dir: dirIn }), this.tmpA);
         this.lanePos(sb, dirOut, 0, this.entryTrim(sb, { dir: dirOut }), this.tmpB);
         const cross = this.tmpA.tx * this.tmpB.tz - this.tmpA.tz * this.tmpB.tx;
-        const t = cross > 0.35 ? 1 : cross < -0.35 ? -1 : 0;
+        // Exits and entries are on the right, however shallow the angle.
+        const t = merge ? (sa.type === 'ramp' || sb.type === 'ramp' ? 1 : 0) : cross > 0.35 ? 1 : cross < -0.35 ? -1 : 0;
         turn[m] = t;
         prio[m] = signal ? (t < 0 ? 1 : 2) : major[a] ? (t < 0 && !roundabout ? 1 : 2) : 0;
         const nIn = this.lanesOf(sa), nOut = this.lanesOf(sb);
@@ -818,7 +826,7 @@ export class Vehicles {
       const t = first > SAMPLES ? 0 : first / SAMPLES - 3 / len;
       waitT[p] = t > 0.18 ? t : 0;
     }
-    return { node, n, segs, prio, turn, conflict, waitT, signal, roundabout, dx: Float32Array.from(lay.arms, (a) => a.dx), dz: Float32Array.from(lay.arms, (a) => a.dz) };
+    return { node, n, segs, prio, turn, conflict, waitT, signal, roundabout, merge: !!merge, dx: Float32Array.from(lay.arms, (a) => a.dx), dz: Float32Array.from(lay.arms, (a) => a.dz) };
   }
 
   private claim(i: number, node: number, inSeg: number, outSeg: number): void {
@@ -885,7 +893,7 @@ export class Vehicles {
     const net = this.net;
     const t = J.turn[m];
     // The longer they've waited, the smaller the gap drivers will take.
-    const accept = (prio === 0 ? (t > 0 ? 4.2 : 5.2) : 4.4) * this.gapK[i] * Math.max(0.6, 1 - this.wait[i] / (this.patience[i] * 3));
+    const accept = (J.merge ? 2.2 : prio === 0 ? (t > 0 ? 4.2 : 5.2) : 4.4) * this.gapK[i] * Math.max(0.6, 1 - this.wait[i] / (this.patience[i] * 3));
     const inArm = Math.floor(m / J.n);
     for (let a = 0; a < J.n; a++) {
       if (a === inArm) continue;
@@ -902,7 +910,7 @@ export class Vehicles {
       if (!any) continue;
       const stop = seg.length - this.exitTrim(seg, { dir: dirInto });
       const nl = this.lanesOf(seg);
-      for (let lane = 0; lane < nl; lane++) {
+      for (let lane = J.merge ? nl - 1 : 0; lane < nl; lane++) {
         const list = this.lanes.get(this.key(seg.id, dirInto, lane));
         if (!list) continue;
         for (let k = list.length - 1, seen = 0; k >= 0 && seen < 4; k--, seen++) {
@@ -1139,6 +1147,20 @@ export class Vehicles {
     }
   }
 
+  /** Following a car that's ahead of us on a ramp joining our lane. */
+  private seeMerging(i: number, node: number, k: number, route: Route, distToEnd: number, v: number): void {
+    const J = this.junction(node);
+    const list = J?.merge ? this.claims.get(node) : undefined;
+    if (!list) return;
+    const next = route.legs[k + 1];
+    const into = this.key(next.segId, next.dir, this.nextLane[i]);
+    for (const c of list) {
+      if (c === i || !this.turning[c] || this.reserved[c] !== into || this.claimIn[c] === route.legs[k].segId) continue;
+      const s = distToEnd - (1 - this.tT[c]) * this.tLen[c] - this.half(c) - this.half(i);
+      if (s > 0) this.see(i, v, s, this.speed[c]);
+    }
+  }
+
   /** Acceleration to come to a halt `g` metres on. */
   private stopA(i: number, v: number, g: number): number {
     if (g <= 0.05) return v > 0.05 ? -MAX_BRAKE : 0;
@@ -1192,12 +1214,21 @@ export class Vehicles {
     }
     const m = this.movement(J, seg.id, nseg.id);
     if (m < 0 || J.prio[m] < 0) return Held.None;
+    // The highway carries straight on, past ramps.
+    if (J.merge && J.prio[m] === 2) return Held.None;
     // Lights a few metres apart work as one: traffic that came through the first carries on through the second (giving way to anything crossing).
     const linked = J.signal && this.linkedSignals(seg);
-    const prio = linked ? 0 : J.prio[m];
+    let prio = linked ? 0 : J.prio[m];
     const emergency = this.flashing(i);
+    let onRed = false;
     if (J.signal && !emergency && !linked) {
-      if (!this.signals.isGreen(node, seg.id, turnName(J.turn[m]))) return Held.Red;
+      if (!this.signals.isGreen(node, seg.id, turnName(J.turn[m]))) {
+        // Right turn on red: after stopping at the line, giving way to everyone.
+        if (J.turn[m] <= 0 || this.speed[i] > 0.5 || stopLine - this.d[i] > 1.5) return Held.Red;
+        onRed = true;
+        prio = 0;
+        if (this.threat(i, J, m, prio)) return Held.Red;
+      }
       if (this.signals.isAmber(node, seg.id)) {
         // Stop if there's room to do it comfortably; otherwise carry on.
         const room = stopLine - this.d[i];
@@ -1211,7 +1242,7 @@ export class Vehicles {
     if (this.peopleOnCurve(i, 0, 0) < 40) return Held.People;
     const protectedTurn = J.signal && this.signals.arrowOn(node, seg.id);
     // Permissive turners with somewhere to wait go in and wait there; others wait at the line.
-    if (prio < 2 && !protectedTurn && !(prio === 1 && J.waitT[m] > 0) && !(emergency && this.wait[i] > 2)) {
+    if (prio < 2 && !onRed && !protectedTurn && !(prio === 1 && J.waitT[m] > 0) && !(emergency && this.wait[i] > 2)) {
       if (this.threat(i, J, m, prio) && this.wait[i] < Math.min(60, this.patience[i] * 2.5)) return Held.GiveWay;
     }
     return Held.None;
@@ -1584,6 +1615,7 @@ export class Vehicles {
         }
       }
     }
+    if (!isLast && distToEnd < LOOKAHEAD) this.seeMerging(i, this.exitNode(seg, leg), k, route, distToEnd, v);
     if (mustStopAt < Infinity) this.see(i, v, mustStopAt - d + this.gapMin[i], 0);
     const ppl = this.peopleAhead(i, 0);
     if (ppl < Infinity) {
@@ -1831,7 +1863,10 @@ export class Vehicles {
     const lane = this.lane[i];
     const lo = r[0], hi = r[1];
     let target = -1;
-    if (lane < lo || lane > hi) {
+    // On a highway, drift back to the right whenever it costs nothing.
+    if (isFreeway(seg.type) && lane >= lo && lane < hi && distToEnd > 45 && this.safeGap(i, seg, leg, lane + 1, 0) !== null && this.laneAccel(i, seg, leg, lane + 1) > this.laneAccel(i, seg, leg, lane) - 0.05) {
+      target = lane + 1;
+    } else if (lane < lo || lane > hi) {
       // Into the lane for the turn, sooner the more lanes there are to cross.
       const away = lane < lo ? lo - lane : lane - hi;
       if (distToEnd < 90 + 70 * away || isLast) target = lane < lo ? lane + 1 : lane - 1;
@@ -2065,7 +2100,7 @@ export class Vehicles {
 }
 
 /** Distance along the ray (hx, hz) from the origin to segment a–b (given relative to the origin), or -1. */
-function rayHit(hx: number, hz: number, ax: number, az: number, bx: number, bz: number): number {
+export function rayHit(hx: number, hz: number, ax: number, az: number, bx: number, bz: number): number {
   const ex = bx - ax, ez = bz - az;
   const den = hx * ez - hz * ex;
   if (Math.abs(den) < 1e-4) return -1;

@@ -1,3 +1,5 @@
+import { pointInOBB } from '../core/geom2d';
+import { lotOBB } from '../sim/buildings/Buildings';
 import * as THREE from 'three';
 import { ShipRenderer } from './boats/ShipRenderer';
 import { FireworksRenderer } from './effects/FireworksRenderer';
@@ -396,6 +398,7 @@ export class WorldRenderer {
       box.min.set(-b.hw, -0.5, -b.hd);
       box.max.set(b.hw, h, b.hd);
       if (!local.intersectBox(box, hit)) continue;
+      if (b.outline && ground && !pointInOBB(lotOBB(b), ground.x, ground.z)) continue;
       // Parks and utilities are mostly open ground, so their whole lot picks them; anything else only by what's built.
       const category = b.kind === 'service' ? SERVICE_BY_ID.get(b.typeId)?.category : undefined;
       const geo = category === 'parks' || category === 'utilities' ? undefined : this.buildings.geometryOf(id);

@@ -49,12 +49,12 @@ export class DistrictTool extends Tool {
     this.painting = false;
   }
 
-  onKey(code: string): boolean {
-    if (this.game.keys.matches('brushSmaller', code)) {
+  onKey(code: string, e?: KeyboardEvent): boolean {
+    if (this.pressed('brushSmaller', code, e)) {
       this.radius = Math.max(16, this.radius - 16);
       return true;
     }
-    if (this.game.keys.matches('brushBigger', code)) {
+    if (this.pressed('brushBigger', code, e)) {
       this.radius = Math.min(240, this.radius + 16);
       return true;
     }
@@ -63,6 +63,6 @@ export class DistrictTool extends Tool {
 
   label(): CursorLabel | null {
     const d = this.game.city?.districts.list.get(this.districtId);
-    return { title: d ? `Paint ${d.name}` : 'Erase districts', lines: [`Brush ${this.radius * 2} m · [ ] to resize`] };
+    return { title: d ? `Paint ${d.name}` : 'Erase districts', lines: [`Brush ${this.radius * 2} m · ${this.game.keys.label('brushSmaller')} ${this.game.keys.label('brushBigger')} to resize`] };
   }
 }

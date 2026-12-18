@@ -45,6 +45,11 @@ export class CameraController {
     this.cur = { ...this.goal };
   }
 
+  /** Forget held keys (their release is never seen once the window loses focus). */
+  releaseKeys(): void {
+    this.keys.clear();
+  }
+
   setKey(code: string, down: boolean): void {
     if (down) this.keys.add(code);
     else this.keys.delete(code);

@@ -1,4 +1,5 @@
 import { formatInt, formatMoney, formatPct } from '../core/math';
+import type { StyleRule } from '../sim/districts/Districts';
 import { scenarioCard } from './ScenarioDialogs';
 import type { Game } from '../game/Game';
 import { OVERLAYS, type OverlayId, Overlays } from '../render/overlays/Overlays';
@@ -13,7 +14,7 @@ import { projectEconomy, tourismIncome } from '../sim/CitySim';
 import { isLocalPolicy, LOCAL_POLICIES, POLICIES, POLICY_BY_ID } from '../sim/policies/Policies';
 import { BUS, lineProblemText } from '../sim/transit/Transit';
 import { type Series, drawChart } from './charts';
-import { LAND_PRICE_GROWTH, Land } from '../sim/world/Land';
+import { Land } from '../sim/world/Land';
 import { h, setText } from './dom';
 import { icon } from './icons';
 
@@ -168,7 +169,7 @@ export class StatsPanel extends Panel {
     const mob = city.mobility;
     const st = mob.stats;
     if (!st) {
-      b.append(h('div', { class: 'hint' }, 'Working out how people get around\u2026 (it takes a few hours of game time, longer in a big city).'));
+      b.append(h('div', { class: 'hint' }, 'Working out how people get around…'));
       return;
     }
     const pct = (v: number) => `${Math.round(v * 100)}%`;
@@ -186,7 +187,7 @@ export class StatsPanel extends Panel {
       row('Commutes over 45 min', pct(st.longCommutes)),
       row('Commuters', formatInt(st.commuters)),
     );
-    if (mob.phase < 1) b.append(h('div', { class: 'hint small' }, `This city was founded before commutes, parks and shop customers were worked out street by street; they count for ${pct(mob.phase)} so far, rising to the full effect over a game year.`));
+    if (mob.phase < 1) b.append(h('div', { class: 'hint small' }, `Older city: street-by-street effects are still phasing in (${pct(mob.phase)}).`));
     b.append(
       h('div', { class: 'section-title' }, 'Shops and parks'),
       row('Shopping trips', `${formatInt(Math.round(st.shopVisits))}/day · ${pct(st.shopOnFoot)} on foot`),
@@ -225,7 +226,7 @@ export class StatsPanel extends Panel {
         b.append(h('div', { class: 'kv' }, h('span', null, seg.name || 'Unnamed road'), h('b', null, `${Math.round(x.r * 100)}% of capacity`), show(seg.poly.pts[mid], seg.poly.pts[mid + 1])));
       }
     }
-    b.append(h('div', { class: 'hint small' }, 'Map layers show the same street by street: Commutes, Jobs in reach, Shop customers and Walking.'));
+    b.append(h('div', { class: 'hint small' }, 'See this on the map under Analysis.'));
   }
 
   update(): void {
@@ -310,7 +311,7 @@ export class BudgetPanel extends Panel {
       input.addEventListener('change', () => this.render());
       b.append(h('div', { class: 'tax-row' }, h('span', null, cat[0].toUpperCase() + cat.slice(1)), input, val));
     }
-    b.append(h('div', { class: 'hint' }, 'Higher taxes earn more per building but reduce demand and happiness. 9% is neutral.'));
+    b.append(h('div', { class: 'hint' }, 'Higher tax: more money, less happiness. 9% is neutral.'));
     b.append(h('div', { class: 'section-title' }, 'Service funding'));
     for (const key of BUDGET_KEYS) {
       const val = h('b', null, `${e.budgets[key]}%`);
@@ -325,7 +326,7 @@ export class BudgetPanel extends Panel {
       });
       b.append(h('div', { class: 'tax-row' }, h('span', null, COVERAGE_LABEL[key]), input, val));
     }
-    b.append(h('div', { class: 'hint' }, 'More funding stretches coverage and lets each building serve more people; less saves money but services fall short sooner.'));
+    b.append(h('div', { class: 'hint' }, 'More funding: wider coverage, higher cost.'));
     const list = (title: string, entries: [string, number][], sign: 1 | -1) => {
       const box = h('div', { class: 'ledger' }, h('div', { class: 'section-title' }, title));
       const sorted = entries.filter(([, v]) => Math.abs(v) >= 1).sort((a, z) => z[1] - a[1]);
@@ -371,7 +372,7 @@ export class OverlaysPanel extends Panel {
     const cur = this.game.world?.overlays.mode ?? 'none';
     const groups = new Map<string, typeof OVERLAYS>();
     for (const o of OVERLAYS) groups.set(o.group, [...(groups.get(o.group) ?? []), o]);
-    b.appendChild(h('div', { class: 'layer-note' }, 'One layer is drawn on the map at a time. Press Tab to cycle through them.'));
+    b.appendChild(h('div', { class: 'layer-note' }, 'Press ' + this.game.keys.label('layerCycle') + ' for the next layer.'));
     for (const [g, list] of groups) {
       b.appendChild(h('div', { class: 'section-title' }, g));
       const rows = h('div', { class: 'layer-list' });
@@ -486,7 +487,7 @@ export class DistrictsPanel extends Panel {
     if (!city) return;
     const tool = this.game.tools.district;
     const painting = this.game.tool.id === 'district';
-    b.append(h('div', { class: 'hint' }, 'Districts name your neighbourhoods and track their statistics. Create one, paint it on the map, then enact policies just for that district.'));
+    b.append(h('div', { class: 'hint' }, 'Name a neighbourhood and give it its own policies.'));
     b.append(
       h('div', { class: 'btn-row' },
         h('button', { class: 'btn primary', onclick: () => { const d = city.districts.create(); if (d) { this.game.setTool('district', (t: typeof tool) => (t.districtId = d.id)); this.game.play('click'); } this.render(); } }, icon('plus', 14), 'New district'),
@@ -514,10 +515,29 @@ export class DistrictsPanel extends Panel {
           h('div', { class: 'district-main' }, nameInput, h('div', { class: 'muted small' }, s ? `${formatInt(s.pop)} residents · ${formatInt(s.jobs)} workers · value ${Math.round((s.lv / s.n) * 100)}` : 'Not painted yet')),
           h('button', { class: 'icon-btn', 'data-tip': 'Paint this district', onclick: () => { this.game.setTool('district', (t: typeof tool) => (t.districtId = d.id)); this.render(); } }, icon('brush', 16)),
           h('button', { class: 'icon-btn', 'data-tip': 'Delete district', onclick: () => { city.districts.remove(d.id); projectEconomy(city); this.render(); } }, icon('trash', 16)),
+          this.districtStyle(d.id),
           this.districtPolicies(d.id),
         ),
       );
     }
+  }
+
+  /** The district's style guideline: which style, and how firmly. */
+  private districtStyle(id: number): HTMLElement {
+    const city = this.game.city!;
+    const d = city.districts.list.get(id)!;
+    const pick = h('select', { class: 'select', 'aria-label': `Style for ${d.name}` },
+      h('option', { value: '' }, 'No guideline'),
+      ...city.style.movements.map((m) => h('option', { value: String(m.id), selected: m.id === d.style }, m.name))) as HTMLSelectElement;
+    const apply = (rule: StyleRule) => {
+      city.districts.setStyle(id, pick.value === '' ? null : Number(pick.value), rule);
+      this.game.play('click');
+      this.render();
+    };
+    pick.onchange = () => apply(d.rule ?? 'encourage');
+    const rules: [StyleRule, string, string][] = [['encourage', 'Encourage', 'New buildings lean towards it, most of all in the middle of the district'], ['require', 'Require', 'New buildings follow it, and owners slowly renovate the rest to match']];
+    return h('div', { class: 'district-style' }, h('span', { class: 'muted small' }, 'Style'), pick,
+      d.style !== undefined ? h('div', { class: 'rs-seg', role: 'group', 'aria-label': 'How firmly' }, ...rules.map(([r, label, tip]) => h('button', { class: `rs-seg-btn${(d.rule ?? 'encourage') === r ? ' active' : ''}`, 'data-tip': tip, onclick: () => apply(r) }, label))) : null);
   }
 }
 
@@ -781,7 +801,6 @@ export class PoliciesPanel extends Panel {
     b.innerHTML = '';
     if (!city) return;
     const pol = city.policies;
-    b.append(h('div', { class: 'hint' }, 'Policies here apply to the whole city. Each has a running cost or a trade-off, and you can switch them off at any time. Those marked District can also be enacted for single districts in the Districts panel.'));
     const total = pol.monthlyCost();
     b.append(row('Active policies', `${pol.count()} · ${formatMoney(total)}/mo`));
     for (const def of POLICIES) {
@@ -803,17 +822,17 @@ export class PoliciesPanel extends Panel {
         },
       }, h('i'));
       b.append(
-        h('div', { class: `policy${on ? ' on' : ''}${locked ? ' locked' : ''}` },
-          h('div', { class: 'policy-icon' }, icon(def.icon, 20)),
+        h('div', { class: `policy${on ? ' on' : ''}${locked ? ' locked' : ''}`, 'data-kind': def.icon, 'data-tip': def.description },
+          h('div', { class: 'policy-icon' }, icon(locked ? 'lock' : def.icon, 20)),
           h('div', { class: 'policy-main' },
             h('div', { class: 'policy-title' }, def.name, isLocalPolicy(def.id) ? h('span', { class: 'tag' }, 'District') : null),
             !on && pol.districtsWith(def.id).length
               ? h('div', { class: 'small good-text' }, `In force in ${pol.districtsWith(def.id).map((d) => city.districts.list.get(d)!.name).join(', ')}`)
               : null,
             (def.requiresField || def.requiresStyle) && !locked ? h('div', { class: 'small good-text' }, def.requiresStyle ? 'Made possible by your architects' : 'Made possible by your utility labs') : null,
-            h('div', { class: 'muted small' }, locked ? lock : def.description),
+            locked ? h('div', { class: 'muted small' }, lock) : null,
             locked ? null : h('ul', { class: 'policy-effects' }, ...def.effects.map((e, i) => h('li', { class: i === def.effects.length - 1 && def.effects.length > 1 ? 'con' : 'pro' }, e))),
-            !locked && cost > 0 ? h('div', { class: 'small muted' }, `${on ? 'Costs' : 'Would cost'} ${formatMoney(cost)}/month`) : null,
+            !locked && cost > 0 ? h('div', { class: 'small muted' }, `${formatMoney(cost)}/month`) : null,
           ),
           toggleBtn,
         ),
@@ -824,7 +843,7 @@ export class PoliciesPanel extends Panel {
 
 // ── Land ────────────────────────────────────────────────────────────────────
 
-/** Map of the city's land parcels; adjacent ones can be bought (expensively). */
+/** Map of the city's land parcels; neighbouring ones can be bought one at a time. */
 export class LandPanel extends Panel {
   readonly id = 'land';
 
@@ -842,52 +861,39 @@ export class LandPanel extends Panel {
       b.append(h('div', { class: 'hint' }, 'Your city owns the whole map.'));
       return;
     }
-    const ring = land.ringParcels;
-    const afford = city.economy.canAfford(land.price);
-    b.append(
-      h('div', { class: 'hint' }, 'Roads, zoning and buildings only go on land the city owns. Expand outwards by buying the whole ring of land around your city; each ring costs more than the last.'),
-      row('Owned', `${land.ownedCount} of ${land.owned.length} parcels`),
-      row('Next ring', `${ring.length} parcels · ${formatMoney(land.price)}`),
-    );
+    const city_ = city;
     const grid = h('div', { class: 'land-grid', role: 'grid', 'aria-label': 'Land parcels' });
     const cam = this.game.cam.goal;
     const here = land.tileAt(cam.x, cam.z);
     for (let i = 0; i < land.owned.length; i++) {
       const owned = land.owned[i] === 1;
       const buyable = land.isBuyable(i);
-      const cls = `land-cell${owned ? ' owned' : buyable ? ' buyable' : ''}${i === here ? ' here' : ''}`;
+      const cost = buyable ? city_.landPrice(i) : 0;
       grid.append(h('button', {
-        class: cls,
+        class: `land-cell${owned ? ' owned' : buyable ? ' buyable' : ''}${i === here ? ' here' : ''}`,
         'data-tile': String(i),
-        'aria-label': owned ? 'Owned parcel' : buyable ? 'Parcel in the next ring' : 'Parcel in a later ring',
-        'data-tip': owned ? 'Owned' : buyable ? `Next ring · ${formatMoney(land.price)}` : 'Buy the rings inside it first',
-        onclick: () => {
+        'aria-label': owned ? 'Owned parcel' : buyable ? `Parcel for sale, ${formatMoney(cost)}` : 'Parcel not for sale yet',
+        'data-tip': owned ? 'Owned' : buyable ? `Buy · ${formatMoney(cost)}` : 'Buy next to your land first',
+        onclick: async () => {
           const c = Land.center(i);
           this.game.flyTo(c.x, c.z, 1400);
-          this.render();
-        },
-      }));
-    }
-    b.append(
-      grid,
-      h('div', { class: 'land-legend muted small' }, h('span', { class: 'land-key owned' }), 'Owned', h('span', { class: 'land-key buyable' }), 'Next ring', h('span', { class: 'land-key' }), 'Later rings'),
-      h('div', { class: 'land-buy' },
-        h('div', null, `Buy the next ring of ${ring.length} parcels for ${formatMoney(land.price)}?`),
-        h('button', {
-          class: 'btn primary',
-          disabled: afford ? null : '',
-          onclick: async () => {
-            if (!(await this.game.ui.confirm('Buy land', `Buy the next ring of land (${ring.length} parcels) for ${formatMoney(land.price)}? The ring after it costs ${LAND_PRICE_GROWTH}× as much.`, 'Buy land'))) return;
-            const res = city.buyLandRing();
+          if (buyable && (await this.game.ui.confirm('Buy land', `Buy this parcel for ${formatMoney(cost)}?`, 'Buy land'))) {
+            const res = city_.buyLand(i);
             if (!res.ok) this.game.toastError(res.error ?? 'Could not buy land');
             else {
               this.game.play('good');
               this.game.flashMoney(-(res.cost ?? 0));
             }
-            this.render();
-          },
-        }, icon('compass', 15), afford ? 'Buy ring' : 'Not enough money'),
-      ),
+          }
+          this.render();
+        },
+      }));
+    }
+    b.append(
+      h('div', { class: 'hint' }, 'Click a blue parcel to buy it.'),
+      row('Owned', `${land.ownedCount} of ${land.owned.length} parcels`),
+      grid,
+      h('div', { class: 'land-legend muted small' }, h('span', { class: 'land-key owned' }), 'Owned', h('span', { class: 'land-key buyable' }), 'For sale', h('span', { class: 'land-key' }), 'Not yet'),
     );
   }
 }

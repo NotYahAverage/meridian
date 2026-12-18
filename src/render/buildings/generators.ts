@@ -1,8 +1,10 @@
+import { distanceToPolyEdge, pointInPoly } from '../../core/geom2d';
 import { Rng } from '../../core/rng';
 export type { GenInput } from './lot';
 import { VM } from '../../sim/traffic/Vehicles';
 import { type BuiltGeometry, GeoBuilder, type Mat, P, shade } from './BuildingKit';
 import type { StyleId } from '../../sim/buildings/Archetypes';
+import { DRIVE_W, curbCut, employeeLot, gaps, truckYard } from './site';
 import { ACCENTS, ASPH, CAR_COLORS, CONC, GLASS, type Gen, type GenInput, GRASS, INDUSTRY, PAVE, RENDER, bushes, c, fence, m, parking, pick, rooftop, trees } from './lot';
 import { archForStyle } from '../../sim/research/Architecture';
 import { buildArch } from './procedural';
@@ -54,6 +56,7 @@ const workshop: Gen = (g, b, r) => {
   g.box(x1 - 4.5, z0 - 0.1, x1 - 0.5, z0 + 4, 0, 3.2, m(c(pick(r, RENDER)), P.OFFICE, s, 3.2, 2.5), m(c(0x7d7a74), P.ROOF_FLAT, s));
   trucks(g, r, 2, x0, x1, z0 - 5);
   fence(g, -w / 2 + 0.2, 0.2, w / 2 - 0.2, d - 0.2, 1.8, c(0x6f7478), [false, true, true, true]);
+  employeeLot(g, r, truckYard(g, r, z0, s, x0, x1), z0, s);
 };
 
 const warehouse: Gen = (g, b, r) => {
@@ -72,6 +75,7 @@ const warehouse: Gen = (g, b, r) => {
   g.box(x0 + 6, z0 - 3, x1, z0, h - 3, h - 2.8, m(c(0x8d9296), P.METAL, s), m(c(0x8d9296), P.METAL, s));
   trucks(g, r, doors, x0 + 6, x1 - 1, z0 - 6);
   fence(g, -w / 2 + 0.2, 0.2, w / 2 - 0.2, d - 0.2, 2.0, c(0x6f7478), [false, true, false, true]);
+  employeeLot(g, r, truckYard(g, r, z0, s, x0, x1), z0, s);
 };
 
 const factory: Gen = (g, b, r) => {
@@ -108,6 +112,7 @@ const factory: Gen = (g, b, r) => {
   }
   g.box(x1, z0 + 2, x1 + 6, z0 + 2.6, 5.5, 6.1, m(c(0x8d6e4a), P.METAL, s), m(c(0x8d6e4a), P.METAL, s));
   trucks(g, r, 3, x0, x1, 2.6);
+  truckYard(g, r, z0, s, x0, x1);
   fence(g, -w / 2 + 0.2, 0.2, w / 2 - 0.2, d - 0.2, 2.2, c(0x6f7478), [false, true, true, true]);
 };
 
@@ -183,8 +188,8 @@ const fire: Gen = (g, b, r) => {
   const { w, d } = b;
   const s = b.seed & 127;
   g.ground(-w / 2, 0, w / 2, d, CONC(s), 0.04);
-  const bw = w - 4, bd = Math.min(d - 12, 18);
-  const x0 = -bw / 2, x1 = bw / 2, z0 = 11, z1 = z0 + bd;
+  const bw = w - 4, bd = Math.min(d - (d >= 30 ? 16 : 12), 18);
+  const x0 = -bw / 2, x1 = bw / 2, z0 = d >= 30 ? 15 : 11, z1 = z0 + bd;
   const brick = c(0x9a5b45);
   g.box(x0, z0, x1, z1, 0, 8, m(brick, P.BRICK, s, 4, 3), m(c(0x7d7a74), P.ROOF_FLAT, s));
   rooftop(g, r, x0, z0, x1, z1, 8, s, 0.7);
@@ -195,7 +200,11 @@ const fire: Gen = (g, b, r) => {
   }
   g.box(x1 - 4.5, z1 - 4.5, x1, z1, 8, 17, m(brick, P.BRICK, s, 3, 2), m(c(0x5a5a5a), P.ROOF_FLAT, s));
   g.box(x0 - 0.05, z0 - 0.06, x0 + bays * 5 + 1, z0, 5, 6.2, m(c(0xb3261e), P.SIGN, s, 1, 20), null);
-  for (let i = 0; i < Math.min(2, bays); i++) g.prop({ kind: 'car', x: x0 + 3 + i * 5, y: 0.05, z: z0 - 5, rot: Math.PI / 2, variant: VM.firetruck, color: 0xb3161b });
+  // Apron across the bays to the street, with one wide curb cut; trucks stand nose-out on it.
+  const ax0 = x0 + 0.6, ax1 = x0 + bays * 5 + 0.4, apron = m(c(0x8a8c8e), P.CONCRETE, s);
+  g.flat(ax0, 0, ax1, z0, 0.055, apron);
+  curbCut(g, (ax0 + ax1) / 2, g.sidewalk, s, 0.3, Math.min(ax1 - ax0, 14), apron);
+  if (z0 >= 15) for (let i = 0; i < Math.min(2, bays); i++) g.prop({ kind: 'car', x: x0 + 3 + i * 5, y: 0.06, z: z0 - 6.5, rot: Math.PI / 2, variant: VM.firetruck, color: 0xb3161b });
 };
 
 const clinic: Gen = (g, b, r) => {
@@ -431,24 +440,40 @@ const recycling: Gen = (g, b, r) => {
   g.prop({ kind: 'car', x: x0 + 6, y: 0.05, z: 4, rot: Math.PI / 2, variant: VM.garbage, color: 0x2f7d4a });
 };
 
-/** A park dragged bigger than one lot: a loop drive, cross walks, lakes, meadows, ball fields and woods. */
+/** A park marked out by hand or dragged big: a boundary walk, cross walks, lakes, meadows, ball fields and woods. */
 function grandPark(g: GeoBuilder, b: GenInput, r: Rng): void {
   const { w, d } = b;
   const s = b.seed & 127;
-  g.ground(-w / 2, 0, w / 2, d, m(c(0x5b8a38), P.GRASS, s, 3, 3), 0.05);
+  const edge = b.outline ?? [-w / 2, 0, w / 2, 0, w / 2, d, -w / 2, d];
+  const inside = (x: number, z: number, margin: number) => pointInPoly(edge, x, z) && distanceToPolyEdge(edge, x, z) > margin;
   const path = m(c(0xc4b89e), P.PAVING, s);
-  const inset = Math.min(12, d * 0.12);
-  const paths: [number, number, number, number][] = [
-    [-w / 2 + inset, inset, w / 2 - inset, inset + 4],
-    [-w / 2 + inset, d - inset - 4, w / 2 - inset, d - inset],
-    [-w / 2 + inset, inset, -w / 2 + inset + 4, d - inset],
-    [w / 2 - inset - 4, inset, w / 2 - inset, d - inset],
-  ];
-  // Walks across the short way every 90 m or so, and one down each long axis.
+  const inset = 5;
+  // The boundary walk, just inside each side.
+  for (let i = 0, j = edge.length - 2; i < edge.length; j = i, i += 2) {
+    const ex = edge[i] - edge[j], ez = edge[i + 1] - edge[j + 1];
+    const len = Math.hypot(ex, ez);
+    if (len < 1) continue;
+    let nx = -ez / len, nz = ex / len;
+    if (!pointInPoly(edge, (edge[i] + edge[j]) / 2 + nx, (edge[i + 1] + edge[j + 1]) / 2 + nz)) [nx, nz] = [-nx, -nz];
+    line(g, edge[j] + nx * inset, edge[j + 1] + nz * inset, edge[i] + nx * inset, edge[i + 1] + nz * inset, 4, path, 0.08);
+  }
+  // Walks across the short way every 90 m or so, and along the long axis, clipped to the boundary.
   const nx = Math.max(1, Math.round(w / 90)), nz = Math.max(1, Math.round(d / 120));
-  for (let i = 1; i <= nx; i++) { const x = -w / 2 + (w * i) / (nx + 1); paths.push([x - 1.5, 0, x + 1.5, d]); }
-  for (let i = 1; i <= nz; i++) { const z = (d * i) / (nz + 1); paths.push([-w / 2, z - 1.5, w / 2, z + 1.5]); }
-  for (const [x0, z0, x1, z1] of paths) g.ground(x0, z0, x1, z1, path, 0.07);
+  const walks: [number, number, number, number][] = [];
+  const walk = (at: number, across: boolean) => {
+    const hits: number[] = [];
+    for (let i = 0, j = edge.length - 2; i < edge.length; j = i, i += 2) {
+      const [a0, b0, a1, b1] = across ? [edge[j + 1], edge[j], edge[i + 1], edge[i]] : [edge[j], edge[j + 1], edge[i], edge[i + 1]];
+      if (a0 > at !== a1 > at) hits.push(b0 + ((b1 - b0) * (at - a0)) / (a1 - a0));
+    }
+    hits.sort((p, q) => p - q);
+    for (let i = 0; i + 1 < hits.length; i += 2) {
+      walks.push(across ? [hits[i], at - 1.5, hits[i + 1], at + 1.5] : [at - 1.5, hits[i], at + 1.5, hits[i + 1]]);
+    }
+  };
+  for (let i = 1; i <= nx; i++) walk(-w / 2 + (w * i) / (nx + 1), false);
+  for (let i = 1; i <= nz; i++) walk((d * i) / (nz + 1), true);
+  for (const [x0, z0, x1, z1] of walks) g.ground(x0, z0, x1, z1, path, 0.07);
   // Lakes, meadows and ball fields go in the open cells between the walks; woods fill the rest.
   const clear: [number, number, number][] = [];
   const cw = w / (nx + 1), cd = d / (nz + 1);
@@ -457,7 +482,7 @@ function grandPark(g: GeoBuilder, b: GenInput, r: Rng): void {
       const x = -w / 2 + cw * (i + 0.5), z = cd * (j + 0.5);
       const rad = Math.min(cw, cd) * r.range(0.24, 0.36);
       const what = (i * 2 + j + s) % 4;
-      if (what === 3 || rad < 6) continue;
+      if (what === 3 || rad < 6 || !inside(x, z, rad * 1.3 + inset)) continue;
       clear.push([x, z, rad + 2]);
       if (what === 0) {
         g.cylinder(x, z, rad, rad, -0.2, 0.09, 24, m(c(0x8c7d62), P.DIRT, s), m(c(0x3a7f8f), P.WATER, s));
@@ -470,12 +495,12 @@ function grandPark(g: GeoBuilder, b: GenInput, r: Rng): void {
       }
     }
   }
-  const onPath = (x: number, z: number) => paths.some(([x0, z0, x1, z1]) => x > x0 - 2 && x < x1 + 2 && z > z0 - 2 && z < z1 + 2);
+  const onPath = (x: number, z: number) => distanceToPolyEdge(edge, x, z) < inset + 4 || walks.some(([x0, z0, x1, z1]) => x > x0 - 2 && x < x1 + 2 && z > z0 - 2 && z < z1 + 2);
   // shortcut: capped at 1200 trees; raise it if huge parks look bare.
   let left = Math.min(1200, Math.round((w * d) / 110));
   for (let tries = left * 3; tries > 0 && left > 0; tries--) {
-    const x = r.range(-w / 2 + 2, w / 2 - 2), z = r.range(2, d - 2);
-    if (onPath(x, z) || clear.some(([cx, cz, rad]) => (x - cx) ** 2 + (z - cz) ** 2 < rad * rad)) continue;
+    const x = r.range(-w / 2, w / 2), z = r.range(0, d);
+    if (!pointInPoly(edge, x, z) || distanceToPolyEdge(edge, x, z) < 2 || onPath(x, z) && distanceToPolyEdge(edge, x, z) > inset - 3 || clear.some(([cx, cz, rad]) => (x - cx) ** 2 + (z - cz) ** 2 < rad * rad)) continue;
     g.prop({ kind: 'tree', x, y: 0, z, rot: r.next() * 6.28, scale: r.range(0.7, 1.15), variant: r.int(0, 2) });
     left--;
   }
@@ -487,7 +512,7 @@ function park(g: GeoBuilder, b: GenInput, r: Rng, kind: 'small' | 'plaza' | 'tow
   if (kind === 'plaza') {
     g.ground(-w / 2, 0, w / 2, d, m(c(0xc8c2b6), P.PAVING, s), 0.06);
     g.cylinder(0, d / 2, 4.5, 4.5, 0, 0.7, 20, m(c(0xb8b2a6), P.CONCRETE, s), m(c(0x3f8fb0), P.WATER, s));
-    g.cylinder(0, d / 2, 0.7, 0.5, 0.7, 2.2, 10, m(c(0xb8b2a6), P.CONCRETE, s), null);
+    g.cylinder(0, d / 2, 0.7, 0.5, 0.7, 2.2, 10, m(c(0xb8b2a6), P.CONCRETE, s), m(c(0xb8b2a6), P.CONCRETE, s));
     g.prop({ kind: 'fountain', x: 0, y: 2.2, z: d / 2, rot: 0 });
     for (const [x, z] of [[-w / 2 + 3, 3], [w / 2 - 3, 3], [-w / 2 + 3, d - 3], [w / 2 - 3, d - 3], [0, 3], [0, d - 3]] as [number, number][]) {
       g.box(x - 1.3, z - 1.3, x + 1.3, z + 1.3, 0, 0.55, m(c(0x9a948a), P.CONCRETE, s), m(c(0x5f7a3c), P.GRASS, s));
@@ -502,31 +527,89 @@ function park(g: GeoBuilder, b: GenInput, r: Rng, kind: 'small' | 'plaza' | 'tow
   }
   g.ground(-w / 2, 0, w / 2, d, m(c(0x64903e), P.GRASS, s, 3, 3), 0.05);
   const path = m(c(0xc4b89e), P.PAVING, s);
-  g.ground(-1.2, 0, 1.2, d, path, 0.07);
-  g.ground(-w / 2, d / 2 - 1.2, w / 2, d / 2 + 1.2, path, 0.07);
+  const sway = Math.min(5, w * 0.16);
+  const px = (z: number) => Math.sin((z / d) * Math.PI * 1.5) * sway;
+  // Main walk: a gentle S from the street to a round hub mid-lot, then on to the back.
+  const N = 10;
+  for (let i = 0; i < N; i++) line(g, px((d * i) / N), (d * i) / N, px((d * (i + 1)) / N), (d * (i + 1)) / N, 2.6, path, 0.07);
+  const hx = px(d / 2), hz = d / 2;
+  g.cylinder(hx, hz, 3.6, 3.6, 0, 0.08, 20, path, path);
+  for (let k = 0; k < 3; k++) {
+    const a = k * 2.1 + 0.9;
+    bench(g, hx + Math.cos(a) * 4.9, hz + Math.sin(a) * 4.9, a + Math.PI / 2, s);
+  }
+  // Side walk from the hub, bending out toward the playground / pond side.
+  const side = s & 1 ? 1 : -1;
+  const bx = side * (w / 2 - 1.5);
+  line(g, hx, hz, hx + (bx - hx) * 0.5, hz + 3, 2.2, path, 0.07);
+  line(g, hx + (bx - hx) * 0.5, hz + 3, bx, hz + 1, 2.2, path, 0.07);
+  for (let z = 6; z < d - 2; z += 14) lamp(g, px(z) + 2.2, z, s);
   if (kind === 'small') {
-    g.ground(w / 4 - 3, d / 4 - 3, w / 4 + 3, d / 4 + 3, m(c(0xb0753f), P.DIRT, s), 0.08);
-    g.box(w / 4 - 1.5, d / 4 - 0.5, w / 4 + 1.5, d / 4 + 0.5, 0, 2.2, m(c(0xd9472b), P.PLAIN, s), m(c(0x2e86c1), P.PLAIN, s));
-    g.box(w / 4 + 1.5, d / 4 - 0.3, w / 4 + 3, d / 4 + 0.3, 0, 1.2, m(c(0xf1c40f), P.PLAIN, s), m(c(0xf1c40f), P.PLAIN, s));
-    trees(g, r, 4, -w / 2 + 1.5, 1.5, w / 2 - 1.5, d - 1.5, [-1.5, 0, 1.5, d]);
-    bushes(g, r, 4, -w / 2 + 1, -2, d - 1);
+    const r0 = Math.min(5.5, w * 0.2, d * 0.25);
+    if (r0 >= 3) {
+      line(g, hx, hz, side * (w * 0.24), d * 0.78 - r0, 2, path, 0.07);
+      playground(g, r, side * (w * 0.24), d * 0.78, r0, s);
+    }
+    trees(g, r, 7, -w / 2 + 1.5, 1.5, w / 2 - 1.5, d - 1.5, [px(d / 2) - 3.5, 0, px(d / 2) + 3.5, d]);
+    bushes(g, r, 5, -w / 2 + 1, -2, d - 1);
     return;
   }
-  const pond = kind === 'large' ? [w * 0.18, d * 0.62, 12, 8] : [w * 0.22, d * 0.72, 6, 4.5];
+  const pond = kind === 'large' ? [-side * w * 0.2, d * 0.7, 12, 8] : [-side * w * 0.22, d * 0.74, 6, 4.5];
   g.cylinder(pond[0], pond[1], pond[2], pond[2], -0.2, 0.09, 18, m(c(0x8c7d62), P.DIRT, s), m(c(0x3a7f8f), P.WATER, s));
   g.cylinder(pond[0] - pond[2] * 0.6, pond[1] + 1, pond[3], pond[3], -0.2, 0.09, 14, m(c(0x8c7d62), P.DIRT, s), m(c(0x3a7f8f), P.WATER, s));
-  // Pavilion
-  const pvx = -w / 4, pvz = d * 0.3;
-  for (const [dx, dz] of [[-2, -2], [2, -2], [2, 2], [-2, 2]]) g.box(pvx + dx - 0.15, pvz + dz - 0.15, pvx + dx + 0.15, pvz + dz + 0.15, 0, 3, m(c(0xf2efe8), P.PLAIN, s), null);
+  // Pavilion on the playground side, with a slab under it.
+  const pvx = side * w * 0.25, pvz = d * 0.28;
+  g.cylinder(pvx, pvz, 3.6, 3.6, 0, 0.1, 12, path, path);
+  for (const [dx, dz] of [[-2, -2], [2, -2], [2, 2], [-2, 2]]) g.box(pvx + dx - 0.15, pvz + dz - 0.15, pvx + dx + 0.15, pvz + dz + 0.15, 0.1, 3, m(c(0xf2efe8), P.PLAIN, s), null);
   g.hip(pvx - 2.6, pvz - 2.6, pvx + 2.6, pvz + 2.6, 3, 1.6, m(c(0x4a5a4a), P.ROOF_TILE, s), 0.2);
-  trees(g, r, kind === 'large' ? 26 : 12, -w / 2 + 2, 2, w / 2 - 2, d - 2, [-2, 0, 2, d]);
+  line(g, pvx, pvz, hx, hz, 2, path, 0.07);
+  trees(g, r, kind === 'large' ? 26 : 12, -w / 2 + 2, 2, w / 2 - 2, d - 2, [px(d / 2) - 4, 0, px(d / 2) + 4, d]);
   bushes(g, r, 6, -w / 2 + 2, w / 2 - 2, 1.2);
+}
+
+function bench(g: GeoBuilder, x: number, z: number, rot: number, s: number): void {
+  const wood = m(c(0x7b5a3a), P.PLAIN, s), iron = m(c(0x2b2d30), P.METAL, s);
+  const co = Math.cos(rot), si = Math.sin(rot);
+  g.boxRot(x, z, 1.7, 0.5, rot, 0.42, 0.48, wood, wood);
+  g.boxRot(x + 0.24 * si, z - 0.24 * co, 1.7, 0.07, rot, 0.5, 0.9, wood, wood);
+  for (const k of [-0.7, 0.7]) g.boxRot(x + k * co, z + k * si, 0.07, 0.45, rot, 0, 0.42, iron, iron);
+}
+
+function lamp(g: GeoBuilder, x: number, z: number, s: number): void {
+  const iron = m(c(0x2b2d30), P.METAL, s);
+  g.cylinder(x, z, 0.08, 0.06, 0, 4, 6, iron, null);
+  g.box(x - 0.3, z - 0.18, x + 0.3, z + 0.18, 4, 4.18, iron, m(c(0xf4efd8), P.PLAIN, s));
+}
+
+/** Playground on a round rubber pad: a swing set and a slide on a small tower. */
+function playground(g: GeoBuilder, r: Rng, x: number, z: number, rad: number, s: number): void {
+  const rubber = m(c(0x8f4f3a), P.PAVING, s), steel = m(c(0x6f767c), P.METAL, s);
+  const bright = m(c(r.pick([0xd9472b, 0x2e86c1, 0xf1c40f])), P.PLAIN, s);
+  g.cylinder(x, z, rad, rad, 0, 0.09, 20, rubber, rubber);
+  // Swings: two end frames, a top rail, two seats on chains.
+  const sx = x - rad * 0.35, sz = z + rad * 0.15, hw = Math.min(1.8, rad * 0.4);
+  for (const e of [-hw, hw]) for (const f of [-0.5, 0.5]) g.box(sx + e - 0.05, sz + f - 0.05, sx + e + 0.05, sz + f + 0.05, 0.09, 2.4, steel, null);
+  g.box(sx - hw - 0.08, sz - 0.06, sx + hw + 0.08, sz + 0.06, 2.3, 2.45, steel, steel);
+  for (const k of [-hw / 2, hw / 2]) {
+    for (const o of [-0.22, 0.22]) g.box(sx + k + o - 0.01, sz - 0.01, sx + k + o + 0.01, sz + 0.01, 0.55, 2.3, steel, null);
+    g.box(sx + k - 0.3, sz - 0.12, sx + k + 0.3, sz + 0.12, 0.5, 0.56, bright, bright);
+  }
+  // Slide: a 1.5 m platform on four posts with a sloped chute.
+  const tx = x + rad * 0.3, tz = z - rad * 0.2;
+  for (const [a, b] of [[-0.6, -0.6], [0.6, -0.6], [0.6, 0.6], [-0.6, 0.6]]) g.box(tx + a - 0.05, tz + b - 0.05, tx + a + 0.05, tz + b + 0.05, 0.09, 1.5, steel, null);
+  g.box(tx - 0.7, tz - 0.7, tx + 0.7, tz + 0.7, 1.45, 1.55, bright, bright);
+  const slide = m(c(0xc9ced2), P.METAL, s);
+  const top: [number, number, number][] = [[tx + 0.7, 1.5, tz - 0.3], [tx + 0.7, 1.5, tz + 0.3], [tx + 3.3, 0.25, tz + 0.3], [tx + 3.3, 0.25, tz - 0.3]];
+  g.quad(top[0], top[1], top[2], top[3], [0.36, 0.93, 0], slide, [[0, 0], [0, 1], [1, 1], [1, 0]]);
+  g.quad(top[3], top[2], top[1], top[0], [0.36, 0.93, 0], slide, [[0, 0], [0, 1], [1, 1], [1, 0]]);
+  for (const o of [-0.3, 0.3]) g.box(tx + 0.7, tz + o - 0.02, tx + 3.3, tz + o + 0.02, 0.25, 0.4, bright, bright);
+  bench(g, x, z + rad + 1.2, Math.PI, s);
 }
 
 const parkSmall: Gen = (g, b, r) => park(g, b, r, 'small');
 const plaza: Gen = (g, b, r) => park(g, b, r, 'plaza');
 const parkTown: Gen = (g, b, r) => park(g, b, r, 'town');
-const parkLarge: Gen = (g, b, r) => (b.w > 80 || b.d > 60 ? grandPark(g, b, r) : park(g, b, r, 'large'));
+const parkLarge: Gen = (g, b, r) => (b.outline || b.w > 80 || b.d > 60 ? grandPark(g, b, r) : park(g, b, r, 'large'));
 
 /** Thin painted line on the ground from (x0, z0) to (x1, z1). */
 function line(g: GeoBuilder, x0: number, z0: number, x1: number, z1: number, wdt: number, mat: Mat, lift = 0.09): void {
@@ -690,6 +773,7 @@ const coal: Gen = (g, b) => {
   const prof: [number, number][] = [[12, 0], [10.5, 8], [8.4, 22], [8.2, 28], [9, 36]];
   for (const [x, z] of [[8, 11], [w / 2 - 10, 28]] as [number, number][]) {
     g.lathe(x, z, prof, 22, m(c(0xd2d0ca), P.CONCRETE, s));
+    g.lathe(x, z, [...prof].reverse(), 22, m(c(0x8d8b85), P.CONCRETE, s));
     g.prop({ kind: 'steam', x, y: 36, z, rot: 0, scale: 2.4 });
   }
   g.cylinder(-6, 34, 2.4, 1.6, 0, 72, 12, m(c(0xc9c4bb), P.CONCRETE, s), m(c(0x2a2a2a), P.PLAIN, s));
@@ -709,7 +793,9 @@ const solar: Gen = (g, b) => {
     const z = 4 + i * 4.2;
     const x0 = -w / 2 + 2, x1 = w / 2 - 2;
     g.quad([x1, 0.7, z], [x0, 0.7, z], [x0, 2.2, z + 2.6], [x1, 2.2, z + 2.6], [0, 0.86, -0.5], m(c(0x1d2f4f), P.SOLAR, s), [[x1, 0], [x0, 0], [x0, 3], [x1, 3]]);
-    g.box(x0, z + 2.4, x1, z + 2.6, 0, 2.2, m(c(0x9aa0a4), P.METAL, s), null);
+    // Its back.
+    g.quad([x1, 2.2, z + 2.6], [x0, 2.2, z + 2.6], [x0, 0.7, z], [x1, 0.7, z], [0, -0.86, 0.5], m(c(0x8d9296), P.METAL, s), [[x1, 3], [x0, 3], [x0, 0], [x1, 0]]);
+    g.box(x0, z + 2.4, x1, z + 2.6, 0, 2.2, m(c(0x9aa0a4), P.METAL, s), m(c(0x9aa0a4), P.METAL, s));
   }
   g.box(-w / 2 + 1, d - 3, -w / 2 + 5, d - 1, 0, 2.4, m(c(0xd0d4d4), P.METAL, s), m(c(0xb0b4b4), P.METAL, s));
   fence(g, -w / 2 + 0.2, 0.2, w / 2 - 0.2, d - 0.2, 2.0, c(0x6f7478), [true, true, true, true]);
@@ -729,6 +815,7 @@ const waterTower: Gen = (g, b) => {
   // Catwalk with a railing around the bowl's waist.
   g.lathe(0, cz, [[6.25, 23.55], [7.0, 23.55], [7.0, 23.7], [6.25, 23.7]], 14, m(c(0x55595c), P.METAL, s));
   g.lathe(0, cz, [[7.0, 23.7], [7.0, 24.7]], 14, m(c(0x3a3d40), P.LOUVRE, s, 3, 1));
+  g.lathe(0, cz, [[7.0, 24.7], [7.0, 23.7]], 14, m(c(0x3a3d40), P.LOUVRE, s, 3, 1));
   g.cylinder(0, cz, 0.12, 0.05, 29.4, 31.5, 4, m(c(0x8a8d90), P.METAL, s), null);
   // Pump house.
   g.box(-6, 1, -3, 3.4, 0, 2.8, m(c(0xb9b2a4), P.BRICK, s, 3, 3), m(c(0x6f6c66), P.ROOF_FLAT, s));
@@ -1045,25 +1132,38 @@ const gasStation: Gen = (g, b, r) => {
   const s = b.seed & 127;
   const brand = r.pick([0x0e7c66, 0xc0392b, 0x1f4fa8, 0xe67e22]);
   g.ground(-w / 2, 0, w / 2, d, m(c(0x55575a), P.PAVING, s), 0.04);
-  // Canopy on four columns.
-  const cx0 = -w / 2 + 3, cx1 = Math.min(w / 2 - 3, cx0 + 16), cz0 = 4, cz1 = 13;
+  // Entry and exit: a curb cut at each end of the frontage, joined by a lane band that runs under the canopy.
+  const road = m(c(0x55575a), P.PAVING, s);
+  // A drive within 75 ft (23 m) of a junction is not allowed, so the one on that side is dropped.
+  const dxs = [-1, 1].filter((k) => k !== g.junction || g.junctionGap >= 23).map((k) => k * (w / 2 - 0.6 - DRIVE_W / 2));
+  for (const x of dxs) curbCut(g, x, g.sidewalk, s, 1.6, DRIVE_W, road);
+  // Canopy centred between the drives, on four columns.
+  const half = Math.min(8, w / 2 - 0.6 - DRIVE_W - 0.8);
+  const cx0 = -half, cx1 = half, cz0 = 4, cz1 = 13;
+  g.flat(-w / 2 + 0.6, 1.5, w / 2 - 0.6, cz1 + 2.5, 0.05, road);
+  // Planted strip along the street between the drives (the price pylon stands in it).
+  for (const [a, b2] of gaps(-w / 2 + 0.6, w / 2 - 0.6, dxs.map((x) => [x - DRIVE_W / 2 - 1.3, x + DRIVE_W / 2 + 1.3] as [number, number]))) {
+    g.flat(a, 0.2, b2, 1.5, 0.052, GRASS(s));
+    const n = Math.max(1, Math.round((b2 - a) / 1.6));
+    for (let k = 0; k < n; k++) if (Math.abs(a + ((b2 - a) * (k + 0.5)) / n) > 1.6) g.prop({ kind: 'bush', x: a + ((b2 - a) * (k + 0.5)) / n, y: 0, z: 0.9, rot: r.next() * 6, scale: r.range(0.5, 0.65) });
+  }
   g.box(cx0, cz0, cx1, cz1, 4.6, 5.4, m(c(brand), P.SIGN, s, 1, cx1 - cx0), m(c(0xf2f2f0), P.PLAIN, s));
-  for (const x of [cx0 + 2, cx1 - 2]) for (const z of [cz0 + 2, cz1 - 2]) g.box(x - 0.25, z - 0.25, x + 0.25, z + 0.25, 0, 4.6, m(c(0xd8d8d4), P.PLAIN, s), null);
-  // Pump islands.
+  for (const x of [cx0 + 1.5, cx1 - 1.5]) for (const z of [cz0 + 2, cz1 - 2]) g.box(x - 0.25, z - 0.25, x + 0.25, z + 0.25, 0, 4.6, m(c(0xd8d8d4), P.PLAIN, s), null);
+  // Pump islands, two pumps each.
+  const px2 = [-half * 0.5, half * 0.5];
   for (let i = 0; i < 2; i++) {
     const z = cz0 + 2.5 + i * 4;
-    g.box(cx0 + 3, z - 0.6, cx1 - 3, z + 0.6, 0, 0.2, CONC(s), CONC(s));
-    for (const x of [cx0 + 5, (cx0 + cx1) / 2, cx1 - 5]) g.box(x - 0.4, z - 0.3, x + 0.4, z + 0.3, 0.2, 1.8, m(c(0xf2f2f0), P.PLAIN, s), m(c(brand), P.PLAIN, s));
+    g.box(cx0 + 1, z - 0.6, cx1 - 1, z + 0.6, 0, 0.2, CONC(s), CONC(s));
+    for (const x of px2) g.box(x - 0.4, z - 0.3, x + 0.4, z + 0.3, 0.2, 1.8, m(c(0xf2f2f0), P.PLAIN, s), m(c(brand), P.PLAIN, s));
   }
-  for (let i = 0; i < 2; i++) if (r.chance(0.6)) g.prop({ kind: 'car', x: cx0 + 6 + i * 4, y: 0.05, z: cz0 + 4.5, rot: 0, variant: r.pick([VM.sedan, VM.hatchback, VM.suv, VM.van]), color: r.pick(CAR_COLORS) });
+  for (let i = 0; i < 2; i++) if (r.chance(0.6)) g.prop({ kind: 'car', x: px2[i] - 0.5 * half * 0.2, y: 0.05, z: cz0 + 4.5, rot: 0, variant: r.pick([VM.sedan, VM.hatchback, VM.suv, VM.van]), color: r.pick(CAR_COLORS) });
   // Shop at the back.
   const sx0 = -w / 2 + 3, sx1 = Math.min(w / 2 - 3, sx0 + 12), sz0 = d - 11, sz1 = d - 2;
   g.box(sx0, sz0, sx1, sz1, 0, 4.2, m(c(0xe8e4dc), P.STORE, s, 4.2, 3.4), m(c(0x7d7a74), P.ROOF_FLAT, s));
   sign(g, sx0 + 0.6, sx1 - 0.6, sz0, 3.3, 4.0, brand, s);
   // Price pylon by the road.
-  const px = w / 2 - 2.5;
-  g.box(px - 0.3, 1.2, px + 0.3, 1.8, 0, 5, m(c(0x8d9296), P.METAL, s), null);
-  g.box(px - 1.2, 1.4, px + 1.2, 1.6, 5, 8, m(c(brand), P.SIGN, s, 1, 2.4), m(c(brand), P.PLAIN, s));
+  g.box(-0.3, 0.6, 0.3, 1.2, 0, 5, m(c(0x8d9296), P.METAL, s), null);
+  g.box(-1.2, 0.8, 1.2, 1.0, 5, 8, m(c(brand), P.SIGN, s, 1, 2.4), m(c(brand), P.PLAIN, s));
   bushes(g, r, 3, sx1 + 1, w / 2 - 1, d - 1.5);
 };
 
@@ -1123,7 +1223,7 @@ const officeCampus: Gen = (g, b, r) => {
   const roof = m(c(0x9a9c9c), P.ROOF_FLAT, s);
   const floors = Math.max(2, Math.min(4, b.floors));
   const h = floors * 3.8 + 0.4;
-  const x0 = -w / 2 + 2, x1 = w / 2 - 2, z0 = 8, z1 = d - 3;
+  const x0 = -w / 2 + 2, x1 = w / 2 - 2, z0 = d >= 38 ? 21.5 : 8, z1 = d - 3;
   // L-shaped pair of wings and a lower link.
   g.box(x0, z0, x0 + (x1 - x0) * 0.4, z1, 0, h, glass, roof);
   g.box(x0 + (x1 - x0) * 0.4, z1 - 11, x1, z1, 0, h - 3.8, glass, roof);
@@ -1406,6 +1506,7 @@ const nuclear: Gen = (g, b) => {
   const prof: [number, number][] = [[24, 0], [21, 14], [16.5, 42], [16, 54], [17.6, 68]];
   for (const [x, z] of [[-w / 2 + 28, d - 28], [w / 2 - 28, d - 28]] as [number, number][]) {
     g.lathe(x, z, prof, 28, m(c(0xd6d4ce), P.CONCRETE, s));
+    g.lathe(x, z, [...prof].reverse(), 28, m(c(0x8f8d87), P.CONCRETE, s));
     g.prop({ kind: 'steam', x, y: 68, z, rot: 0, scale: 4.2 });
   }
   // Containment dome.
@@ -1457,6 +1558,10 @@ const GENERATORS: Record<StyleId, Gen> = {
 export function generateBuilding(input: GenInput, cx: number, cz: number, angle: number, baseY: number): BuiltGeometry {
   const r = new Rng(input.seed);
   const g = new GeoBuilder(input.w, input.d, r);
+  g.sidewalk = input.sidewalk ?? g.sidewalk;
+  g.corner = input.corner ?? 0;
+  g.junction = input.junction ?? 0;
+  g.junctionGap = input.junctionGap ?? Infinity;
   const style = input.style as string;
   if (style.startsWith('arch:') || style.startsWith('lab:')) {
     // Research centres and buildings designed by research are composed, not hand-made.

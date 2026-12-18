@@ -8,6 +8,9 @@ import { Rng } from '../../core/rng';
 import { beyondDetail, view } from '../shared';
 import { type BuildingUniforms, createBuildingDepthMaterial, createBuildingMaterial } from './BuildingMaterial';
 import { generateBuilding } from './generators';
+import { planDrives } from './driveSpacing';
+import { DRIVE_W } from './site';
+import { ROAD_TYPES } from '../../sim/roads/RoadTypes';
 import { Batcher } from '../Batcher';
 import type { Movement } from '../../sim/style/Movements';
 
@@ -113,12 +116,26 @@ export function buildingChunk(b: { cx: number; cz: number }): number {
   return cz * CHUNKS + cx;
 }
 
-export function buildingSignature(b: Building): string {
-  return `${b.style}|${b.movement}|${b.seed}|${b.floors}|${b.level}|${b.hw.toFixed(2)}|${b.hd.toFixed(2)}|${b.cx.toFixed(2)}|${b.cz.toFixed(2)}|${b.y.toFixed(2)}`;
+export function buildingSignature(b: Building, rev = 0): string {
+  return `${b.style}|${b.movement}.${rev}|${b.seed}|${b.floors}|${b.level}|${b.hw.toFixed(2)}|${b.hd.toFixed(2)}|${b.cx.toFixed(2)}|${b.cz.toFixed(2)}|${b.y.toFixed(2)}|${b.outline?.join()}`;
 }
 
-export function generateFor(b: Building, look?: Movement): BuiltGeometry {
-  return generateBuilding({ style: b.style, w: b.hw * 2, d: b.hd * 2, floors: b.floors, level: b.level, seed: b.seed, look }, b.cx, b.cz, b.angle, b.y);
+/** Sidewalk width and intersection side for a lot, from the road it fronts. */
+export function roadContext(b: Building, seg?: { type: string; length: number }, edge?: number): { sidewalk?: number; corner?: number; junction?: number; junctionGap?: number } {
+  if (!seg) return {};
+  const rt = ROAD_TYPES[seg.type as keyof typeof ROAD_TYPES];
+  // Local +x runs along the road for right-hand lots and against it for left-hand ones.
+  const towardEnd = seg.length - b.segS < b.segS;
+  // With neighbours planned, the drive edge is known: the generator puts its drive opposite `corner`.
+  const corner = edge ? -edge : (towardEnd ? 1 : -1) * (b.side > 0 ? 1 : -1);
+  const junction = (towardEnd ? 1 : -1) * (b.side > 0 ? 1 : -1);
+  // Clear distance from the lot's near edge to the cross street's edge (about 8 m short of the node).
+  const junctionGap = Math.max(0, Math.min(b.segS, seg.length - b.segS) - b.hw - 8);
+  return { sidewalk: rt && rt.sidewalk > 0 ? rt.sidewalk : undefined, corner, junction, junctionGap };
+}
+
+export function generateFor(b: Building, look?: Movement, road: { sidewalk?: number; corner?: number; junction?: number; junctionGap?: number } = {}): BuiltGeometry {
+  return generateBuilding({ style: b.style, w: b.hw * 2, d: b.hd * 2, floors: b.floors, level: b.level, seed: b.seed, look, outline: b.outline, ...road }, b.cx, b.cz, b.angle, b.y);
 }
 
 /** Merges per-building geometry into one mesh per chunk. */
@@ -308,7 +325,7 @@ export class BuildingRenderer {
       const b = this.city.buildings.get(id);
       if (!b) continue;
       const c = this.cache.get(id);
-      if (c && c.lod && c.sig === buildingSignature(b)) continue;
+      if (c && c.lod && c.sig === this.signatureOf(b)) continue;
       if (over()) return false;
       const geo = this.geometryFor(b, ch);
       const cached = this.cache.get(id)!;
@@ -321,11 +338,33 @@ export class BuildingRenderer {
     return this.dirty.size;
   }
 
+  /** Drive edges planned per road side, refreshed at most twice a second. */
+  private drivePlans = new Map<number, { at: number; edges: Map<number, -1 | 1> }>();
+
+  private roadOf(b: Building): { sidewalk?: number; corner?: number; junction?: number; junctionGap?: number } {
+    const seg = this.city.roads.segments.get(b.segId);
+    if (!seg || b.kind !== 'zoned') return roadContext(b, seg);
+    const key = b.segId * 2 + (b.side > 0 ? 1 : 0);
+    const now = performance.now();
+    let plan = this.drivePlans.get(key);
+    if (!plan || now - plan.at > 500) {
+      const lots = this.city.buildings.onSegment(b.segId).filter((o) => o.kind === 'zoned' && (o.side > 0) === (b.side > 0)).map((o) => ({ id: o.id, s: o.segS, side: o.side, w: o.hw * 2 }));
+      plan = { at: now, edges: planDrives(lots, seg.length, DRIVE_W / 2 + 0.6) };
+      this.drivePlans.set(key, plan);
+    }
+    return roadContext(b, seg, plan.edges.get(b.id));
+  }
+
+  private signatureOf(b: Building): string {
+    const road = this.roadOf(b);
+    return `${buildingSignature(b, this.city.style.movements[b.movement]?.rev)}|${road.sidewalk}|${road.corner}|${road.junction}|${Math.round((road.junctionGap ?? 99) / 5)}`;
+  }
+
   private geometryFor(b: Building, ch: number): BuiltGeometry {
-    const sig = buildingSignature(b);
+    const sig = this.signatureOf(b);
     const c = this.cache.get(b.id);
     if (c && c.sig === sig) return c.geo;
-    const geo = generateFor(b, this.city.style.movementOf(b));
+    const geo = generateFor(b, this.city.style.movementOf(b), this.roadOf(b));
     this.cache.set(b.id, { sig, geo, chunk: ch });
     return geo;
   }

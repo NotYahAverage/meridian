@@ -25,17 +25,17 @@ describe('the bigger world', () => {
     expect(edge[0].x).toBe(0);
   });
 
-  it('sells rings all the way out to the edge of the world', () => {
+  it('sells parcels all the way out to the edge of the world', () => {
     const city = new City({ name: 'Rings', seed: 9, preset: 'lakes', flatTerrain: 10 });
     city.land.startAround(city.startPoint.x, city.startPoint.z);
     city.economy.money = 1e10;
     let rings = 0;
-    while (city.land.nextRing) {
-      expect(city.buyLandRing().ok).toBe(true);
+    while (city.land.buyable.length) {
+      expect(city.buyLand(city.land.buyable[0]).ok).toBe(true);
       rings++;
     }
     expect(city.land.ownedCount).toBe(LAND_TILES * LAND_TILES);
-    expect(rings).toBeGreaterThanOrEqual(5);
+    expect(rings).toBeGreaterThanOrEqual(100);
     expect(city.land.ownsPoint(10, 10) && city.land.ownsPoint(WORLD_SIZE - 10, WORLD_SIZE - 10)).toBe(true);
   });
 
@@ -70,6 +70,6 @@ describe('the bigger world', () => {
     expect(city.land.ownedCount).toBe(36);
     expect(city.land.ownsPoint(O + 10, O + 10)).toBe(true);
     expect(city.land.ownsPoint(O - 10, O + 10)).toBe(false);
-    expect(city.land.nextRing).toBeGreaterThan(0);
+    expect(city.land.buyable.length).toBeGreaterThan(0);
   });
 });

@@ -40,6 +40,9 @@ export const zeroAxes = (): Axes => ({ green: 0, heavy: 0, ornate: 0, dense: 0, 
 export type WallKind = 'render' | 'brick' | 'stone' | 'beton' | 'panel' | 'timber' | 'glass' | 'siding';
 export type RoofKind = 'gable' | 'hip' | 'mansard' | 'flat' | 'green' | 'butterfly' | 'shed' | 'vault';
 export type Massing = 'block' | 'terraced' | 'courtyard' | 'stacked' | 'slab';
+export const WALLS: WallKind[] = ['render', 'brick', 'stone', 'beton', 'panel', 'timber', 'glass', 'siding'];
+export const ROOFS: RoofKind[] = ['gable', 'hip', 'mansard', 'flat', 'green', 'butterfly', 'shed', 'vault'];
+export const MASSINGS: Massing[] = ['block', 'terraced', 'courtyard', 'stacked', 'slab'];
 export type FeatureId =
   | 'greenRoof' | 'roofGarden' | 'skyGarden' | 'terraces' | 'planters' | 'briseSoleil' | 'pilotis' | 'arcade'
   | 'monumental' | 'solarSkin' | 'windCrown' | 'ornament' | 'cantilever' | 'loggias' | 'courtyard' | 'balconies';
@@ -113,6 +116,10 @@ export interface Movement {
   glass: number;
   /** A designed building: only the features listed are drawn (no defaults from the axes). */
   explicit?: boolean;
+  /** Saved by the player in the style editor. */
+  custom?: boolean;
+  /** Counts the player's edits, so buildings in it are redrawn. */
+  rev?: number;
 }
 
 // ── Colour ──────────────────────────────────────────────────────────────────

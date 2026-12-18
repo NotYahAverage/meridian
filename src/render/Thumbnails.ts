@@ -112,9 +112,7 @@ export class Thumbnails {
   pump(budgetMs = 6): void {
     if (!this.queue.size || !this.ctx) return;
     const canvas = this.renderer.domElement;
-    if (canvas.width < PREVIEW_W * SS || canvas.height < PREVIEW_H * SS) {
-      if (canvas.width < THUMB_W * SS || canvas.height < THUMB_H * SS) return;
-    }
+    if (!canvas.width || !canvas.height) return;
     const t0 = performance.now();
     const r = this.renderer;
     const pr = r.getPixelRatio();
@@ -143,8 +141,9 @@ export class Thumbnails {
       for (const [key, job] of this.queue) {
         const big = job.spec.kind === 'building' && !!job.spec.big;
         const ow = big ? PREVIEW_W : THUMB_W, oh = big ? PREVIEW_H : THUMB_H;
-        const pw = ow * SS, ph = oh * SS;
-        if (canvas.width < pw || canvas.height < ph) continue;
+        // A small window draws it with less supersampling rather than never.
+        const ss = Math.min(SS, canvas.width / ow, canvas.height / oh);
+        const pw = Math.floor(ow * ss), ph = Math.floor(oh * ss);
         this.queue.delete(key);
         r.setViewport(0, 0, pw / pr, ph / pr);
         r.setScissor(0, 0, pw / pr, ph / pr);
@@ -254,7 +253,9 @@ export class Thumbnails {
       mesh.receiveShadow = true;
       this.content.add(mesh);
       const lane = (i: number) => rt.median / 2 + rt.laneWidth * (i + 0.5);
-      if (spec.with === 'cars') {
+      if (spec.with === 'cars' && spec.type === 'ramp') {
+        this.place('sedan', -6, 0.1, 0, 0, 1, CAR_COLORS[1]);
+      } else if (spec.with === 'cars') {
         this.place('sedan', -6, 0.1, lane(0), 0, 1, CAR_COLORS[1]);
         this.place('hatchback', 8, 0.1, -lane(rt.lanes - 1), Math.PI, 1, CAR_COLORS[2]);
         if (rt.lanes > 1) this.place('suv', -12, 0.1, -lane(0), Math.PI, 1, CAR_COLORS[3]);

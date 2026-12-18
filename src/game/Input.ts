@@ -255,7 +255,6 @@ export class Input {
     if (this.isTyping(e)) return;
     // Esc out of a text box: leave the box as well.
     if (e.code === 'Escape' && document.activeElement instanceof HTMLElement && document.activeElement !== document.body) document.activeElement.blur();
-    if (['Space', 'Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
     this.h.key(e.code, true, e);
   };
 
