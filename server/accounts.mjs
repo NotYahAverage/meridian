@@ -282,6 +282,8 @@ const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
  */
 export function clientIp(req) {
   const ip = req.socket.remoteAddress ?? '';
+  // Fly.io's proxy is not loopback; it names the real client in this header (it overwrites any sent one).
+  if (process.env.MERIDIAN_TRUST_PROXY === 'fly') return req.headers['fly-client-ip'] || ip;
   if (!process.env.MERIDIAN_TRUST_PROXY || !LOOPBACK.has(ip)) return ip;
   return req.headers['x-forwarded-for']?.split(',').pop().trim() || ip;
 }

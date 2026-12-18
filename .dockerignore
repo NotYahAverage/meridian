@@ -1,0 +1,8 @@
+node_modules
+dist
+desktop
+src
+tests
+e2e
+server/data
+.git
