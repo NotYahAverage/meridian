@@ -3,7 +3,6 @@ services:
     name: meridian-city
     runtime: docker
     plan: free
-    healthCheckPath: /
     envVars:
       - key: SUPABASE_URL
         sync: false
