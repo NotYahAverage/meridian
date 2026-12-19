@@ -55,17 +55,29 @@ uniform float uRain;
 ${GLSL_COMMON}
 float w_depth;
 float w_foam;
+// Slope of m_vnoise from the same four hashes, instead of sampling it three times over.
+vec2 w_slope(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  float a = m_hash12(i);
+  float b = m_hash12(i + vec2(1.0, 0.0));
+  float c = m_hash12(i + vec2(0.0, 1.0));
+  float d = m_hash12(i + vec2(1.0, 1.0));
+  return 6.0 * f * (1.0 - f) * (vec2(b - a, c - a) + (a - b - c + d) * u.yx);
+}
 vec3 waveNormal(vec2 p, float t) {
-  vec2 q = p * 0.045;
-  float e = 0.35;
-  float h0 = m_fbm(q + vec2(t * 0.05, t * 0.031));
-  float hx = m_fbm(q + vec2(e * 0.045, 0.0) + vec2(t * 0.05, t * 0.031));
-  float hz = m_fbm(q + vec2(0.0, e * 0.045) + vec2(t * 0.05, t * 0.031));
-  vec2 g = vec2(hx - h0, hz - h0) / e;
+  // Swell: the octaves of m_fbm; a is each one's height times its frequency.
+  vec2 q = p * 0.045 + vec2(t * 0.05, t * 0.031);
+  vec2 g = vec2(0.0);
+  float a = 0.5;
+  for (int i = 0; i < 4; i++) {
+    g += a * w_slope(q) * 0.045;
+    q = q * 2.03 + vec2(17.1, 9.3);
+    a *= 1.015; // 0.5 height x 2.03 frequency
+  }
   g += vec2(sin(p.x * 0.21 + t * 1.3) * 0.25, cos(p.y * 0.17 + t * 1.1) * 0.25) * 0.35;
-  vec2 q2 = p * 0.33;
-  float k0 = m_vnoise(q2 + t * 0.4);
-  g += vec2(m_vnoise(q2 + vec2(0.1, 0.0) + t * 0.4) - k0, m_vnoise(q2 + vec2(0.0, 0.1) + t * 0.4) - k0) * 2.2;
+  g += w_slope(p * 0.33 + t * 0.4) * 0.22;
   // Raindrops: small expanding rings on a grid of random cells.
   if (uRain > 0.01) {
     vec2 cell = floor(p * 0.9);
