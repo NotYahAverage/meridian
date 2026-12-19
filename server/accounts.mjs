@@ -67,31 +67,36 @@ function save() {
   }
 }
 
-// Hosts with a wiped disk (Render's free plan) keep the accounts in Upstash Redis as well:
-// UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN turn that on.
-const REMOTE_KEY = 'meridian:accounts';
-const remote = () => (process.env.UPSTASH_REDIS_REST_URL && process.env.UPSTASH_REDIS_REST_TOKEN ? { url: process.env.UPSTASH_REDIS_REST_URL.replace(/\/$/, ''), auth: { Authorization: `Bearer ${process.env.UPSTASH_REDIS_REST_TOKEN}` } } : null);
+// Hosts with a wiped disk (Render's free plan) keep the accounts in Supabase as well:
+// SUPABASE_URL and SUPABASE_SECRET_KEY turn that on. The table is in server/supabase.sql.
+function remote() {
+  const { SUPABASE_URL: url, SUPABASE_SECRET_KEY: key } = process.env;
+  if (!url || !key) return null;
+  // The old service_role keys (JWTs) go in Authorization too; the new sb_secret_ keys must not.
+  const auth = { apikey: key, ...(key.startsWith('eyJ') && { Authorization: `Bearer ${key}` }) };
+  return { table: `${url.replace(/\/$/, '')}/rest/v1/meridian_store`, auth };
+}
 let pushing = Promise.resolve();
 
 function pushRemote(text) {
   const r = remote();
   if (!r) return;
   // One write at a time, in order, so an older save cannot land after a newer one.
-  pushing = pushing.then(() => fetch(`${r.url}/set/${REMOTE_KEY}`, { method: 'POST', headers: r.auth, body: text }).then((res) => { if (!res.ok) console.error('Upstash save failed', res.status); })).catch((e) => console.error('Upstash save failed', e.message));
+  pushing = pushing.then(() => fetch(r.table, { method: 'POST', headers: { ...r.auth, 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates' }, body: JSON.stringify({ key: 'accounts', value: text }) }).then((res) => { if (!res.ok) console.error('Supabase save failed', res.status); })).catch((e) => console.error('Supabase save failed', e.message));
 }
 
-/** Call once before serving: copies the accounts from Upstash onto the local disk. */
+/** Call once before serving: copies the accounts from Supabase onto the local disk. */
 export async function restoreAccounts() {
   const r = remote();
   if (!r) return;
-  const res = await fetch(`${r.url}/get/${REMOTE_KEY}`, { headers: r.auth });
-  if (!res.ok) throw new Error(`Could not read the accounts from Upstash (${res.status})`);
-  const { result } = await res.json();
-  if (!result) return;
-  JSON.parse(result);
+  const res = await fetch(`${r.table}?key=eq.accounts&select=value`, { headers: r.auth });
+  if (!res.ok) throw new Error(`Could not read the accounts from Supabase (${res.status})`);
+  const [row] = await res.json();
+  if (!row) return;
+  JSON.parse(row.value);
   const file = dataFile();
   mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
-  writeFileSync(file, result, { mode: 0o600 });
+  writeFileSync(file, row.value, { mode: 0o600 });
   db = null;
 }
 

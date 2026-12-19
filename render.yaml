@@ -5,9 +5,9 @@ services:
     plan: free
     healthCheckPath: /
     envVars:
-      - key: UPSTASH_REDIS_REST_URL
+      - key: SUPABASE_URL
         sync: false
-      - key: UPSTASH_REDIS_REST_TOKEN
+      - key: SUPABASE_SECRET_KEY
         sync: false
       - key: MERIDIAN_PUBLIC_URL
         value: https://meridian-city.onrender.com
