@@ -53,7 +53,7 @@ export function getSession(serverUrl?: string): { token: string; name: string } 
 async function post(server: string, path: string, init: RequestInit): Promise<Response> {
   try {
     // No redirects: one could carry the password on to another address.
-    return await fetch(server + path, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(15_000), ...init });
+    return await fetch(server + path, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(90_000), ...init });
   } catch {
     throw new Error('Could not reach the server.');
   }

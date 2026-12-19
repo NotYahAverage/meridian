@@ -12,8 +12,10 @@ function defaultServer(): string {
   // An invite link came from the server to use.
   if (new URLSearchParams(location.search).has('room')) return location.origin;
   const saved = localStorage.getItem(SERVER_KEY);
-  if (saved) return saved;
-  if (!location.protocol.startsWith('http')) return 'http://localhost:8787';
+  const app = !location.protocol.startsWith('http');
+  // shortcut: 0.2.11 saved its old localhost default, so the app ignores that one address; drop once nobody is on 0.2.11.
+  if (saved && !(app && saved === 'http://localhost:8787')) return saved;
+  if (app) return 'https://meridian-city-5t0a.onrender.com';
   return location.port.startsWith('517') ? `http://${location.hostname}:8787` : location.origin;
 }
 
