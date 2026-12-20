@@ -1,8 +1,8 @@
-import { beyondDetail } from '../shared';
+import { beyondDetail, detail } from '../shared';
 import * as THREE from 'three';
 import { CHUNKS, CHUNK_SIZE, HM_RES, HM_STEP, WORLD_SIZE, ZONE_RES } from '../../sim/constants';
 import type { Rect, Terrain } from '../../sim/world/Terrain';
-import { LAND_TILES, type Land } from '../../sim/world/Land';
+import { LAND_TILES, SEA_RES, type Land } from '../../sim/world/Land';
 import { Batcher } from '../Batcher';
 import { type TerrainUniforms, createTerrainMaterial, createTerrainUniforms } from './TerrainMaterial';
 
@@ -64,6 +64,8 @@ export class TerrainRenderer {
   private landData = new Uint8Array(LAND_TILES * LAND_TILES * 4);
   private landTex: THREE.DataTexture;
   private landVersion = -1;
+  private seaData = new Uint8Array(SEA_RES * SEA_RES);
+  private seaTex = new THREE.DataTexture(this.seaData, SEA_RES, SEA_RES, THREE.RedFormat);
 
   /** Shades land the city doesn't own (and marks what it can buy next). */
   syncLand(land: Land): void {
@@ -72,9 +74,17 @@ export class TerrainRenderer {
     for (let i = 0; i < LAND_TILES * LAND_TILES; i++) {
       this.landData[i * 4] = land.owned[i] ? 255 : 0;
       this.landData[i * 4 + 1] = land.isBuyable(i) ? 255 : 0;
+      this.landData[i * 4 + 2] = land.share[i] === 0 ? 255 : 0;
       this.landData[i * 4 + 3] = 255;
     }
     this.landTex.needsUpdate = true;
+    // Widened by two samples, so the beach just above the waterline counts as ocean shore.
+    land.sea.forEach((v, k) => {
+      if (!v) return;
+      const x = k % SEA_RES, z = Math.floor(k / SEA_RES);
+      for (let dz = Math.max(0, z - 2); dz <= Math.min(SEA_RES - 1, z + 2); dz++) this.seaData.fill(255, dz * SEA_RES + Math.max(0, x - 2), dz * SEA_RES + Math.min(SEA_RES - 1, x + 2) + 1);
+    });
+    this.seaTex.needsUpdate = true;
     this.uniforms.uLandOn.value = land.allOwned ? 0 : 1;
   }
 
@@ -102,7 +112,8 @@ export class TerrainRenderer {
     this.landTex.magFilter = THREE.NearestFilter;
     this.landTex.minFilter = THREE.NearestFilter;
     this.landTex.needsUpdate = true;
-    this.uniforms = createTerrainUniforms(this.zoneTex, this.zonableTex, this.overlayTex, this.soilTex, this.landTex);
+    this.uniforms = createTerrainUniforms(this.zoneTex, this.zonableTex, this.overlayTex, this.soilTex, this.landTex, this.seaTex);
+    this.seaTex.magFilter = this.seaTex.minFilter = THREE.LinearFilter;
     this.material = createTerrainMaterial(this.uniforms);
 
     const indices = [buildIndex(1), buildIndex(2), buildIndex(LOD_STEP), buildIndex(FAR_STEP)];
@@ -241,6 +252,9 @@ export class TerrainRenderer {
     });
   }
 
+  /** Set by the world: does any road run through this square? */
+  hasRoad: (x: number, z: number, size: number) => boolean = () => false;
+
   /** Chooses LOD per chunk from camera distance. */
   updateLOD(camPos: THREE.Vector3, focus: { x: number; z: number }): void {
     for (const ch of this.chunks) {
@@ -250,10 +264,12 @@ export class TerrainRenderer {
       // Hysteresis avoids flicker at band edges.
       const h = ch.lod === 0 ? 40 : -40;
       // Usual detail inside the detail square around the camera's focus; coarse beyond it.
-      const want = beyondDetail(cx, cz, CHUNK_SIZE / 2, focus.x, focus.z) ? 3 : d < 620 + h ? 0 : d < 1500 + h ? 1 : 2;
-      if (want !== ch.lod) {
-        ch.lod = want;
-        ch.geo.setIndex(ch.levels[want]);
+      const want = beyondDetail(cx, cz, CHUNK_SIZE / 2, focus.x, focus.z) ? 3 : detail.unlimited || d < 620 + h ? 0 : d < 1500 + h ? 1 : 2;
+      // Coarse cells would cut across the flattened strip and bury the road, so ground with roads stays fine.
+      const lod = (want === 1 || want === 2) && this.hasRoad(ch.cx * CHUNK_SIZE, ch.cz * CHUNK_SIZE, CHUNK_SIZE) ? 0 : want;
+      if (lod !== ch.lod) {
+        ch.lod = lod;
+        ch.geo.setIndex(ch.levels[lod]);
       }
     }
   }

@@ -58,6 +58,8 @@ export class Spawner {
   tourismAt: (x: number, z: number) => number = () => 0;
   /** Highest number of floors allowed for a new building at a point (policies). */
   maxFloorsAt: (x: number, z: number) => number = () => Infinity;
+  /** Land kept free for an unanswered proposal. */
+  held: (o: OBB) => boolean = () => false;
 
   constructor(
     private net: RoadNetwork,
@@ -68,8 +70,9 @@ export class Spawner {
   ) {}
 
   /** Validates a zoned lot. */
-  checkLot(f: LotFrame, zone: Zone): LotCheck {
+  checkLot(f: LotFrame, zone: Zone, ignoreHeld = false): LotCheck {
     const o = f.obb;
+    if (!ignoreHeld && this.held(o)) return { ok: false, reason: 'held' };
     const [minX, minZ, maxX, maxZ] = obbBounds(o);
     if (!this.terrain.buildable(minX, minZ, 1) || !this.terrain.buildable(maxX, maxZ, 1) || !this.terrain.owned(minX, maxZ) || !this.terrain.owned(maxX, minZ)) return { ok: false, reason: 'bounds' };
     const cells = this.zones.cellsInOBB(o, -1.2);

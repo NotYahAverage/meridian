@@ -42,7 +42,6 @@ export class ZoneTool extends Tool {
     const w = this.game.world;
     if (!w) return;
     w.overlays.zonableHint = 0;
-    w.terrain.uniforms.uZoneOpacity.value = 0.2;
     w.terrain.uniforms.uBrush.value.w = 0;
     w.roads.clearHighlights();
   }

@@ -12,6 +12,7 @@ test('newspaper: monthly edition, toast, back issues, map links', async ({ page 
   await page.keyboard.press('Escape');
   // Two months of news: the second has a tax rise, a fire and a new landmark.
   const fire = await game<{ x: number; z: number }>(page, `const c = g.city;
+    c.news.publish(); c.news.editions.length = 0; // drop what the demo town reported, so it can't outrank this month's stories
     c.news.publish();
     c.economy.taxes.commercial += 3;
     const b = [...c.buildings.all.values()].find((q) => q.kind === 'zoned');

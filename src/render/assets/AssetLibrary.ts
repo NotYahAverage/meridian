@@ -355,6 +355,7 @@ function fallback(name: AssetName): THREE.BufferGeometry {
     parts.push(colorize(cone, [0.09, 0.2, 0.11], MATK.fixed));
   } else if (name === 'bus_stop') {
     parts.push(box(3.8, 0.1, 1.6, 0, 2.45, 0, [0.42, 0.43, 0.45], MATK.fixed));
+    for (const x of [-1.82, 1.82]) for (const z of [-0.72, 0.72]) parts.push(box(0.09, 2.45, 0.09, x, 1.22, z, [0.16, 0.17, 0.18], MATK.fixed));
     parts.push(box(3.8, 2.0, 0.05, 0, 1.2, -0.7, [0.06, 0.08, 0.1], MATK.glass));
   } else if (name === 'bike') {
     parts.push(box(1.7, 0.05, 0.05, 0, 0.6, 0, [0.15, 0.15, 0.16], MATK.fixed));

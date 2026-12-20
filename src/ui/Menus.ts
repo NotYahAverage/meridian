@@ -4,6 +4,7 @@ import type { Game } from '../game/Game';
 import { DEFAULT_SETTINGS, LARGE_CITY_POPULATION, type SlotInfo, type UiStyle, type UpdateState, platform } from '../platform/Platform';
 import { MAP_PRESETS, type MapPreset } from '../sim/world/Terrain';
 import { h } from './dom';
+import { windowize } from './windows';
 import { icon } from './icons';
 import { CHAPTERS } from './Tutorial';
 import { brandWordmark } from './brand';
@@ -54,6 +55,9 @@ export class LoadingScreen {
 }
 
 /** Generic modal dialog. */
+/** The screens opened from buttons: these are movable windows, not blocking dialogs. */
+const WINDOWS = new Set(['design-modal', 'research-modal', 'mayor-modal', 'paper-modal']);
+
 export class Modal {
   readonly el: HTMLElement;
   protected body: HTMLElement;
@@ -68,9 +72,20 @@ export class Modal {
     this.el.addEventListener('mousedown', (e) => {
       if (e.target === this.el) this.close();
     });
+    if (WINDOWS.has(cls)) {
+      this.el.classList.add('window-back');
+      const win = this.el.firstElementChild as HTMLElement;
+      windowize(win, win.firstElementChild as HTMLElement, this.el);
+    }
+  }
+
+  /** Minimised windows count as closed, so their button brings them back. */
+  private get minimised(): boolean {
+    return !!this.el.querySelector('.win.min');
   }
 
   open(): void {
+    this.el.querySelector('.win')?.classList.remove('min');
     this.el.classList.remove('hidden');
     this.game.play('open');
   }
@@ -81,7 +96,11 @@ export class Modal {
   }
 
   get isOpen(): boolean {
-    return !this.el.classList.contains('hidden');
+    return !this.el.classList.contains('hidden') && !this.minimised;
+  }
+
+  get zIndex(): number {
+    return Number(this.el.style.zIndex);
   }
 }
 
@@ -136,7 +155,7 @@ export class NewCityDialog extends Modal {
       h('label', { class: 'check guide-check', 'data-tip': 'A short tutorial in this city: eight chapters on roads, zones, utilities and growth. Skip or hide it at any time.' }, gd, h('span', null, 'Guide me through the basics')),
       h('div', { class: 'modal-actions' },
         h('button', { class: 'btn', onclick: () => this.close() }, 'Cancel'),
-        h('button', { class: 'btn primary big', onclick: () => { this.close(); void this.game.startNewCity({ name: this.name.trim() || 'New City', seed: this.seed, preset: this.preset, unlimited: this.unlimited, guide: this.guide }); } }, icon('build', 16), 'Found city'),
+        h('button', { class: 'btn primary big', onclick: () => { this.close(); void this.game.startNewCity({ name: this.name.trim() || 'New City', seed: this.seed, preset: this.preset, unlimited: this.unlimited, guide: this.guide }).then(() => this.game.ui.mayor.open()); } }, icon('build', 16), 'Found city'),
       ),
     );
   }
@@ -176,7 +195,7 @@ export class SaveLoadDialog extends Modal {
   private async play(id: string): Promise<void> {
     this.close();
     if (this.game.state === 'playing' && !(await this.game.confirmLeave('menu'))) return;
-    void this.game.loadSlot(id);
+    void this.game.loadSlot(id).then((ok) => { if (ok) this.game.ui.mayor.open(); });
   }
 
   private async render(): Promise<void> {
@@ -315,7 +334,7 @@ export class SettingsDialog extends Modal {
     b.append(
       h('div', { class: 'section-title' }, 'Graphics'),
       h('label', { class: 'set-row' }, h('span', null, 'Fullscreen (F11)'), fsBox),
-      sel('Quality', s.quality, [['low', 'Low (fast)'], ['medium', 'Medium'], ['high', 'High']], (v) => (s.quality = v as typeof s.quality)),
+      sel('Quality', s.quality, [['low', 'Low (fast)'], ['medium', 'Medium'], ['high', 'High'], ['ultra', 'Ultra (no limits)']], (v) => (s.quality = v as typeof s.quality)),
       sel('Interface style', s.uiStyle ?? 'classic', [['classic', 'Classic'], ['command', 'Command (new)']], (v) => {
         s.uiStyle = v as UiStyle;
       }),
@@ -327,6 +346,7 @@ export class SettingsDialog extends Modal {
       chk('Show FPS', !!s.showFps, (v) => (s.showFps = v)),
       chk('Show frame time (ms)', !!s.showFrameTime, (v) => (s.showFrameTime = v)),
       chk('Problem icons over buildings', s.showIcons, (v) => (s.showIcons = v)),
+      chk('Hide zoning marks in select mode', !!s.hideZonesInSelect, (v) => (s.hideZonesInSelect = v)),
       rng('Traffic density', s.trafficDensity, (v) => (s.trafficDensity = v), 0.25, 1.5, 0.05),
       sel('Large city mode', s.largeCityMode ?? 'auto', [['auto', `Automatic (from ${LARGE_CITY_POPULATION.toLocaleString('en-US')} residents)`], ['on', 'On'], ['off', 'Off']], (v) => (s.largeCityMode = v as 'auto' | 'on' | 'off')),
       h('div', { class: 'hint small' }, 'Lowers shadow detail when the game runs slowly.'),
@@ -428,7 +448,7 @@ export class MainMenu {
       h('aside', { class: 'mm-panel' },
         h('div', { class: 'mm-top' },
           brandWordmark('mm-logo'),
-          h('div', { class: 'tagline' }, 'Build the city. Watch it come alive.'),
+          
         ),
         this.resume,
         h('div', { class: 'menu-list' },
@@ -465,7 +485,7 @@ export class MainMenu {
     if (last) {
       const when = new Date(last.meta.savedAt);
       this.resume.append(
-        h('button', { class: 'mm-resume-card', 'aria-label': `Continue ${last.meta.name}`, onclick: () => { this.game.play('click'); void this.game.loadSlot(last.id); } },
+        h('button', { class: 'mm-resume-card', 'aria-label': `Continue ${last.meta.name}`, onclick: () => { this.game.play('click'); void this.game.loadSlot(last.id).then((ok) => { if (ok) this.game.ui.mayor.open(); }); } },
           last.thumbnail ? h('img', { class: 'mm-resume-thumb', src: last.thumbnail, alt: '' }) : h('div', { class: 'mm-resume-thumb' }),
           h('div', { class: 'mm-resume-info' },
             h('div', { class: 'mm-resume-kicker' }, 'Continue'),

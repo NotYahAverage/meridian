@@ -24,6 +24,8 @@ test('full loop: found, build, zone, grow, traffic, save, reload, continue', asy
   await page.locator('.guide-check input').uncheck();
   await page.getByRole('button', { name: 'Found city' }).click();
   await page.waitForFunction(() => (window as any).__meridian.game.state === 'playing', null, { timeout: 60_000 });
+  // A city opened from the menu starts in the mayor's office.
+  await page.locator('.mayor-modal [aria-label="Close"]').click();
   await expect(page.locator('.hud')).toBeVisible();
   await expect(page.locator('.tb-name')).toHaveText('E2E Harbor');
   await page.waitForTimeout(2500);
@@ -174,6 +176,8 @@ test('full loop: found, build, zone, grow, traffic, save, reload, continue', asy
   await card.locator('.btn', { hasText: 'Play' }).click();
   await page.waitForFunction(() => (window as any).__meridian.game.state === 'playing', null, { timeout: 60_000 });
   const after = await game<{ segs: number; buildings: number; pop: number; tick: number; money: number; name: string }>(page, 'g.setSpeed(0); return { segs: g.city.roads.segments.size, buildings: g.city.buildings.count, pop: g.city.population.residents, tick: g.city.clock.tick, money: Math.round(g.city.economy.money), name: g.city.name };');
+  // A city opened from the menu starts in the mayor's office.
+  await page.locator('.mayor-modal [aria-label="Close"]').click();
   expect(after.name).toBe('E2E Harbor');
   expect(after.segs).toBe(before.segs);
   expect(after.buildings).toBe(before.buildings);

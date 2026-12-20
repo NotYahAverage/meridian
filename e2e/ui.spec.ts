@@ -10,6 +10,8 @@ test('coach marks guide a new city', async ({ page }) => {
   await page.locator('.guide-check input').uncheck();
   await page.getByRole('button', { name: 'Found city' }).click();
   await page.waitForFunction(() => (window as any).__meridian.game.state === 'playing', null, { timeout: 60_000 });
+  // A city opened from the menu starts in the mayor's office.
+  await page.locator('.mayor-modal [aria-label="Close"]').click();
   await game(page, `g.ui.closePanel();`);
   await page.waitForTimeout(800);
   await expect(page.locator('.coach-bubble')).toBeVisible();
@@ -66,6 +68,8 @@ test('road grid tool', async ({ page }) => {
   await page.locator('.guide-check input').uncheck();
   await page.getByRole('button', { name: 'Found city' }).click();
   await page.waitForFunction(() => (window as any).__meridian.game.state === 'playing', null, { timeout: 60_000 });
+  // A city opened from the menu starts in the mayor's office.
+  await page.locator('.mayor-modal [aria-label="Close"]').click();
   const sp = await game<{ endX: number; endZ: number }>(page, `g.ui.closePanel(); g.settings.tutorial = false; g.setSpeed(0); g.hour = 11; const s = g.city.terrain.spawn; g.cam.jumpTo({ x: s.endX + 160, z: s.endZ + 140, distance: 700, pitch: 1.25, yaw: Math.PI / 2 }); return s;`);
   await frames(page, 6);
   const segs0 = await game<number>(page, 'return g.city.roads.segments.size;');

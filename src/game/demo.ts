@@ -1,5 +1,5 @@
 import { City } from '../sim/City';
-import { buildRoad, createLine, fillZone, placeArea, placeService, placeStop, previewRoad, snap } from '../sim/CityCommands';
+import { buildRoad, buildRoundabout, createLine, createMetroLine, plantTrees, setBikeLane, fillZone, placeArea, placeService, placeStop, previewRoad, snap } from '../sim/CityCommands';
 import { fastForward } from '../sim/CitySim';
 import type { RoadTypeId } from '../sim/roads/RoadTypes';
 import { BuildingState, Zone } from '../sim/types';
@@ -25,6 +25,13 @@ export function buildDemoCity(seed: number, preset: MapPreset = 'coastal'): City
     road(x, z0 - 260, x, z0 + 260, k % 2 === 0 ? 'avenue' : 'street');
   }
   for (const dz of [-150, 150]) road(x0 + 70, z0 + dz, x0 + 520, z0 + dz, 'street');
+  // A second quarter behind the first, joined by a sweeping curve.
+  road(x0 + 520, z0, x0 + 760, z0, 'avenue');
+  road(x0 + 640, z0 - 220, x0 + 640, z0 + 220, 'street');
+  const bend = previewRoad(city, 'street', snap(city, x0 + 520, z0 - 150, 'street'), snap(city, x0 + 640, z0 - 220, 'street'), { x: x0 + 600, z: z0 - 130 });
+  if (bend.valid) buildRoad(city, bend);
+  // Before anything is placed, so nothing has to make way for it.
+  buildRoundabout(city, x0 + 350, z0);
   const zones: [number, number, Zone][] = [
     [x0 + 170, z0 - 200, Zone.ResLow], [x0 + 290, z0 - 210, Zone.ResLow], [x0 + 410, z0 - 200, Zone.ResMed],
     [x0 + 170, z0 - 90, Zone.ResMed], [x0 + 290, z0 - 90, Zone.Commercial], [x0 + 410, z0 - 90, Zone.ResHigh],
@@ -56,6 +63,20 @@ export function buildDemoCity(seed: number, preset: MapPreset = 'coastal'): City
   place('town_park', x0 + 350, z0 - 170);
   place('plaza', x0 + 330, z0 + 125);
   place('landfill', x0 + 500, z0 + 160);
+  // The showpieces: what else the build menus hold.
+  place('stadium', x0 + 700, z0 + 100);
+  place('hospital', x0 + 700, z0 - 90);
+  place('library', x0 + 580, z0 + 40);
+  place('sports_field', x0 + 580, z0 - 60);
+  place('botanical_garden', x0 + 580, z0 + 190);
+  placeArea(city, 'solar_farm', x0 + 660, z0 - 220, x0 + 760, z0 - 160);
+  const metro: number[] = [];
+  for (const [id, x, z] of [['metro_station', x0 + 90, z0 + 30], ['metro_station', x0 + 700, z0 - 30]] as const) {
+    if (!place(id, x, z)) continue;
+    metro.push(...[...city.buildings.all.values()].filter((b) => b.typeId === id && !metro.includes(b.id)).map((b) => b.id));
+  }
+  for (const s of [...city.roads.segments.values()]) if (s.type === 'street' || s.type === 'avenue') setBikeLane(city, s.id, 1);
+  for (const [x, z] of [[x0 + 60, z0 - 200], [x0 + 60, z0 + 200], [x0 + 580, z0 - 230], [x0 + 780, z0 - 40]]) plantTrees(city, x, z, 45, 40);
   // A bus line along the boulevard and back through the north streets.
   place('bus_depot', x0 + 120, z0 + 245);
   const stops: number[] = [];
@@ -75,6 +96,15 @@ export function buildDemoCity(seed: number, preset: MapPreset = 'coastal'): City
       b.state = BuildingState.Active;
     }
   }
+  for (const id of metro) {
+    const b = city.buildings.get(id)!;
+    b.progress = 1;
+    b.state = BuildingState.Active;
+  }
+  if (metro.length >= 2) createMetroLine(city, metro, 'Central Line');
   fastForward(city, 24 * 26);
+  // Still going up when you arrive: cranes on the skyline.
+  place('high_school', x0 + 420, z0 + 40);
+  place('recycling_center', x0 + 700, z0 + 180);
   return city;
 }

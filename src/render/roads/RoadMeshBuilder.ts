@@ -234,7 +234,62 @@ export function buildSegment(
     emitRibbon(out, bf, sep, TYPE_INDEX[seg.type], flags, len, slot);
   }
   if (seg.elevated || seg.raised) emitBridge(out, seg.poly, s0, s1, frames, rt, terrain, TYPE_INDEX[seg.type], len, slot);
+  if (!seg.elevated && !seg.raised && !seg.ring) emitRetaining(out, frames, rt, terrain, TYPE_INDEX[seg.type], slot);
   if (opts.props !== false) emitSegmentProps(out, seg, rt, s0, s1, terrain, (s) => raisedLift(net, seg, s));
+}
+
+/** Ground this far above the road gets held back by a wall. */
+const WALL_FROM = 1.2;
+/** How far out the ground has reached its natural height again (see conformTerrain). */
+const BANK = 8;
+
+/** A concrete wall beside the road where it's cut deep, with a grass top running back to meet the hill. */
+function emitRetaining(out: RoadGeo, frames: Frame[], rt: RoadType, terrain: Terrain, type: number, slot: number): void {
+  for (const sd of [-1, 1]) {
+    const at = (f: Frame, u: number) => [f.x - f.tz * u * sd, f.z + f.tx * u * sd] as const;
+    // Every 4 m or less, and as high as the highest ground behind, so nothing comes over the top between samples.
+    const rows: { f: Frame; top: number; back: number }[] = [];
+    frames.forEach((a, i) => {
+      const b = frames[i + 1] ?? a;
+      const n = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / 4));
+      for (let k = 0; k < (b === a ? 1 : n); k++) {
+        const t = k / n, mix = (p: number, q: number) => p + (q - p) * t;
+        const f = { x: mix(a.x, b.x), z: mix(a.z, b.z), tx: mix(a.tx, b.tx), tz: mix(a.tz, b.tz), h: mix(a.h, b.h), v: mix(a.v, b.v) };
+        let top = -Infinity;
+        // Only what stands just behind the wall sets its height; further out the grass follows the ground.
+        for (let u = 4; u <= 6; u += 2) for (const along of [-2, 0, 2]) {
+          const [x, z] = at(f, rt.halfWidth + u);
+          top = Math.max(top, terrain.heightAt(x + f.tx * along, z + f.tz * along));
+        }
+        top += 0.15;
+        rows.push({ f, top, back: Math.min(top, terrain.heightAt(...at(f, rt.halfWidth + BANK)) + 0.05) });
+      }
+    });
+    for (let i = 1; i < rows.length; i++) {
+      const a = rows[i - 1], b = rows[i];
+      const walled = (p?: { f: Frame; top: number }, q?: { f: Frame; top: number }) => !!p && !!q && Math.max(p.top - p.f.h, q.top - q.f.h) >= WALL_FROM;
+      if (!walled(a, b)) continue;
+      const quad = (p: [readonly [number, number], number][], nx: number, ny: number, nz: number, kind: number) => {
+        const v = p.map(([[x, z], y], k) => out.vert(x, y, z, nx, ny, nz, k, y, kind, type, 0, 0, slot));
+        // Both windings: seen from the road, and from the hill behind.
+        out.idx.push(v[0], v[1], v[2], v[0], v[2], v[3], v[0], v[2], v[1], v[0], v[3], v[2]);
+      };
+      const wa = at(a.f, rt.halfWidth + 0.3), wb = at(b.f, rt.halfWidth + 0.3);
+      const ta = Math.max(a.top, a.f.h), tb = Math.max(b.top, b.f.h);
+      quad([[wa, a.f.h - 0.3], [wb, b.f.h - 0.3], [wb, tb], [wa, ta]], a.f.tz * sd, 0, -a.f.tx * sd, SURF.curb);
+      const ma = at(a.f, rt.halfWidth + 4), mb = at(b.f, rt.halfWidth + 4);
+      quad([[wa, ta], [wb, tb], [mb, tb], [ma, ta]], 0, 1, 0, SURF.median);
+      quad([[ma, ta], [mb, tb], [at(b.f, rt.halfWidth + BANK), b.back], [at(a.f, rt.halfWidth + BANK), a.back]], 0, 1, 0, SURF.median);
+      // Close the ends of a run, so there's no looking in under the grass.
+      const cap = (r: { f: Frame; back: number }, w: readonly [number, number], top: number) => {
+        const m = at(r.f, rt.halfWidth + 4), e = at(r.f, rt.halfWidth + BANK), low = r.f.h - 0.3;
+        quad([[w, low], [m, low], [m, top], [w, top]], r.f.tx, 0, r.f.tz, SURF.curb);
+        quad([[m, low], [e, low], [e, r.back], [m, top]], r.f.tx, 0, r.f.tz, SURF.curb);
+      };
+      if (!walled(rows[i - 2], a)) cap(a, wa, ta);
+      if (!walled(b, rows[i + 1])) cap(b, wb, tb);
+    }
+  }
 }
 
 const PIER_SPACING = 34;
@@ -684,28 +739,62 @@ export function buildPreview(out: RoadGeo, poly: Polyline, type: RoadTypeId, ter
   emitRibbon(out, frames, profile(rt), TYPE_INDEX[type], oneway ? 4 : 0, poly.length, -1);
 }
 
+/** The raised wedge on each two-way approach that turns drivers into the ring and keeps the two directions apart. */
+function buildSplitters(out: RoadGeo, x: number, z: number, r: number, type: RoadTypeId, terrain: Terrain, net: RoadNetwork): void {
+  const ringHalf = ROAD_TYPES[type].asphaltHalf;
+  const t = TYPE_INDEX[type];
+  const dir = { x: 0, z: 0 };
+  for (const node of net.nodes.values()) {
+    if (Math.abs(Math.hypot(node.x - x, node.z - z) - r) > 1) continue;
+    for (const sid of node.segs) {
+      const seg = net.getSegment(sid);
+      if (seg.ring || seg.oneway !== 0) continue;
+      net.endDirection(seg, node.id, dir);
+      const from = ringHalf + 0.5;
+      const length = Math.max(9, (seg.a === node.id ? seg.trimA : seg.trimB) - from - 0.5);
+      const px = node.x + dir.x * from, pz = node.z + dir.z * from;
+      const h = terrain.roadHeightAt(px, pz) + ROAD_LIFT;
+      const pts = [[px - dir.z * 1.4, pz + dir.x * 1.4], [px + dir.z * 1.4, pz - dir.x * 1.4], [px + dir.x * length, pz + dir.z * length]];
+      const top = pts.map(([vx, vz]) => out.vert(vx, h + CURB_H, vz, 0, 1, 0, 0, 0, SURF.median, t, 0, 0, -1));
+      out.idx.push(top[0], top[2], top[1]);
+      for (let i = 0; i < 3; i++) {
+        const [ax, az] = pts[i], [bx, bz] = pts[(i + 1) % 3];
+        const len = Math.hypot(bx - ax, bz - az);
+        const nx = (az - bz) / len, nz = (bx - ax) / len;
+        const p = out.vert(ax, h + CURB_H, az, nx, 0, nz, 0, 0, SURF.curb, t, 0, 0, -1);
+        out.vert(ax, h - 0.05, az, nx, 0, nz, 0, 0, SURF.curb, t, 0, 0, -1);
+        out.vert(bx, h + CURB_H, bz, nx, 0, nz, 0, len, SURF.curb, t, 0, 0, -1);
+        out.vert(bx, h - 0.05, bz, nx, 0, nz, 0, len, SURF.curb, t, 0, 0, -1);
+        out.idx.push(p, p + 2, p + 1, p + 1, p + 2, p + 3);
+      }
+    }
+  }
+}
+
 /** Planted central island of a roundabout: grass disc behind a kerb, with a tree. */
-export function buildIsland(out: RoadGeo, x: number, z: number, r: number, type: RoadTypeId, terrain: Terrain): void {
+export function buildIsland(out: RoadGeo, x: number, z: number, r: number, type: RoadTypeId, terrain: Terrain, net: RoadNetwork): void {
   const rt = ROAD_TYPES[type];
-  const rin = r - rt.halfWidth - 0.2;
+  buildSplitters(out, x, z, r, type, terrain, net);
+  // Out to the carriageway: nobody can reach a sidewalk round the middle.
+  const rin = r - rt.asphaltHalf - 0.2;
   if (rin < 3) return;
   const h = terrain.roadHeightAt(x, z) + ROAD_LIFT;
   const N = 36;
   const t = TYPE_INDEX[type];
   const base = out.vertexCount;
-  out.vert(x, h + CURB_H, z, 0, 1, 0, 0, 0, SURF.median, t, 0, 0, -1);
+  out.vert(x, h + CURB_H + 0.04, z, 0, 1, 0, 0, 0, SURF.median, t, 0, 0, -1);
   for (let i = 0; i <= N; i++) {
     const a = (i / N) * Math.PI * 2;
     const c = Math.cos(a), s = Math.sin(a);
     // Grass top, then the kerb face down to the road.
-    out.vert(x + c * rin, h + CURB_H, z + s * rin, 0, 1, 0, rin, a * rin, SURF.median, t, 0, 0, -1);
+    out.vert(x + c * rin, h + CURB_H + 0.04, z + s * rin, 0, 1, 0, rin, a * rin, SURF.median, t, 0, 0, -1);
   }
   for (let i = 0; i < N; i++) out.idx.push(base, base + 2 + i, base + 1 + i);
   const kerb = out.vertexCount;
   for (let i = 0; i <= N; i++) {
     const a = (i / N) * Math.PI * 2;
     const c = Math.cos(a), s = Math.sin(a);
-    out.vert(x + c * rin, h + CURB_H, z + s * rin, c, 0, s, 0, a * rin, SURF.curb, t, 0, 0, -1);
+    out.vert(x + c * rin, h + CURB_H + 0.04, z + s * rin, c, 0, s, 0, a * rin, SURF.curb, t, 0, 0, -1);
     out.vert(x + c * rin, h - 0.05, z + s * rin, c, 0, s, 0, a * rin, SURF.curb, t, 0, 0, -1);
   }
   for (let i = 0; i < N; i++) {

@@ -36,16 +36,21 @@ varying vec2 vUv;
 
 float ign(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
 
+// Reads at depth texel centres: a position paired with a neighbour's depth bands flat ground.
+vec2 snap(vec2 uv) { vec2 res = vec2(textureSize(tDepth, 0)); return (floor(uv * res + 0.01) + 0.5) / res; }
+vec3 posAt(vec2 uv) { uv = snap(uv); return viewAt(uv, texture2D(tDepth, uv).x); }
+
 void main() {
-  float d = texture2D(tDepth, vUv).x;
+  vec2 uv = snap(vUv);
+  float d = texture2D(tDepth, uv).x;
   if (d >= 1.0) { gl_FragColor = vec4(1.0, 1e5, 0.0, 1.0); return; }
-  vec3 p = viewAt(vUv, d);
+  vec3 p = viewAt(uv, d);
   float dist = -p.z;
   // Normal from depth: per axis, the neighbour on the same surface.
-  vec3 pl = viewAt(vUv - vec2(uTexel.x, 0.0), texture2D(tDepth, vUv - vec2(uTexel.x, 0.0)).x);
-  vec3 pr = viewAt(vUv + vec2(uTexel.x, 0.0), texture2D(tDepth, vUv + vec2(uTexel.x, 0.0)).x);
-  vec3 pd = viewAt(vUv - vec2(0.0, uTexel.y), texture2D(tDepth, vUv - vec2(0.0, uTexel.y)).x);
-  vec3 pu = viewAt(vUv + vec2(0.0, uTexel.y), texture2D(tDepth, vUv + vec2(0.0, uTexel.y)).x);
+  vec3 pl = posAt(vUv - vec2(uTexel.x, 0.0));
+  vec3 pr = posAt(vUv + vec2(uTexel.x, 0.0));
+  vec3 pd = posAt(vUv - vec2(0.0, uTexel.y));
+  vec3 pu = posAt(vUv + vec2(0.0, uTexel.y));
   vec3 dx = abs(pl.z - p.z) < abs(pr.z - p.z) ? p - pl : pr - p;
   vec3 dy = abs(pd.z - p.z) < abs(pu.z - p.z) ? p - pd : pu - p;
   vec3 n = normalize(cross(dx, dy));
@@ -55,15 +60,15 @@ void main() {
   vec3 b = cross(n, t);
   mat3 tbn = mat3(t, b, n);
   float radius = clamp(dist * 0.016, 1.1, 14.0);
-  float bias = radius * 0.04 + dist * 0.0008;
+  // The depth step between pixels is how far a stored depth can be off on a slope.
+  float bias = radius * 0.04 + dist * 0.0008 + 0.5 * (abs(dx.z) + abs(dy.z));
   float occ = 0.0;
   for (int i = 0; i < KERNEL; i++) {
     vec3 s = p + tbn * uKernel[i] * radius;
     vec4 c = uProj * vec4(s, 1.0);
     vec2 suv = c.xy / c.w * 0.5 + 0.5;
     if (suv.x < 0.0 || suv.x > 1.0 || suv.y < 0.0 || suv.y > 1.0) continue;
-    float sd = texture2D(tDepth, suv).x;
-    float sz = viewAt(suv, sd).z;
+    float sz = posAt(suv).z;
     float range = smoothstep(0.0, 1.0, radius / max(1e-3, abs(p.z - sz)));
     occ += step(s.z + bias, sz) * range;
   }

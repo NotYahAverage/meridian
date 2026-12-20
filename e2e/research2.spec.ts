@@ -35,19 +35,20 @@ test('research: budget, joint work, decisions, knowledge web, retrofits, names a
   // The window: settings, the guide and partners.
   await page.locator('.rail-btn[data-cat="research"]').click();
   await expect(page.locator('.research-modal')).toBeVisible();
-  await page.locator('summary', { hasText: 'Research settings' }).click();
+  await page.locator('summary', { hasText: 'Budget and staff' }).click();
   await expect(page.locator('.rs-controls')).toBeVisible();
-  await expect(page.locator('.rs-now')).toBeVisible();
+  await expect(page.locator('.rs-pick')).not.toHaveCount(0);
   const slider = page.locator('.rs-budget');
   await slider.fill('150');
   await slider.dispatchEvent('change');
   expect(await game<number>(page, `return g.city.research.funding;`)).toBe(1.5);
-  await page.locator('.rs-seg-btn', { hasText: 'Pick the safest' }).click();
+  await page.locator('.rs-auto').click();
   expect(await game<boolean>(page, `return g.city.research.autoDecide;`)).toBe(true);
-  await page.locator('.rs-seg-btn', { hasText: 'Wait for me' }).click();
+  await page.locator('.rs-auto').click();
+  expect(await game<boolean>(page, `return g.city.research.autoDecide;`)).toBe(false);
   const plan = page.locator('.rs-plan').first();
-  await expect(plan.locator('.rs-partner')).toBeVisible();
-  await plan.locator('.rs-partner').selectOption({ index: 1 });
+  await expect(plan.locator('.rs-partner').first()).toBeVisible();
+  await plan.locator('.rs-partner').nth(1).click();
   await expect(page.locator('.rs-plan').first().locator('.rs-factors')).toContainText('Joint team');
   await shot(page, 'research2-centre');
   await page.locator('.rs-plan').first().locator('button.btn.primary').click();

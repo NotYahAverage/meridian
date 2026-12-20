@@ -6,6 +6,14 @@ export const LAND_TILE = WORLD_SIZE / LAND_TILES;
 /** Price of the first parcel of flat land; each parcel bought adds LAND_PRICE_GROWTH of that to the next. */
 export const LAND_BASE_PRICE = 150_000;
 export const LAND_PRICE_GROWTH = 0.08;
+/** Samples per side of the ocean map (32 to a parcel). */
+export const SEA_RES = LAND_TILES * 32;
+
+/** Which of a parcel's n × n sample points are dry land. */
+export function landMask(i: number, n: number, isWater: (x: number, z: number) => boolean): boolean[] {
+  const x0 = (i % LAND_TILES) * LAND_TILE, z0 = Math.floor(i / LAND_TILES) * LAND_TILE, step = LAND_TILE / n;
+  return Array.from({ length: n * n }, (_, k) => !isWater(x0 + ((k % n) + 0.5) * step, z0 + (Math.floor(k / n) + 0.5) * step));
+}
 
 /**
  * Which parts of the map the city owns. Roads, zoning, buildings, terraforming
@@ -21,6 +29,34 @@ export class Land {
   cz = 0;
   /** Bumped on every change (for the renderer). */
   version = 0;
+  /** Ocean samples: water that reaches the map's edge. Inland lakes count as land. */
+  readonly sea = new Uint8Array(SEA_RES * SEA_RES);
+  /** Part of each parcel that isn't ocean, 0–1, from the map as generated. 0 is never sold and free to bridge over. */
+  readonly share = new Float32Array(LAND_TILES * LAND_TILES).fill(1);
+
+  survey(isWater: (x: number, z: number) => boolean): void {
+    const n = SEA_RES, step = WORLD_SIZE / n, todo: number[] = [];
+    const flood = (k: number) => {
+      if (this.sea[k] || !isWater(((k % n) + 0.5) * step, (Math.floor(k / n) + 0.5) * step)) return;
+      this.sea[k] = 1;
+      todo.push(k);
+    };
+    this.sea.fill(0);
+    for (let a = 0; a < n; a++) [a, n * (n - 1) + a, a * n, a * n + n - 1].forEach(flood);
+    // The loop also visits what flood adds to the list.
+    for (const k of todo) {
+      if (k % n > 0) flood(k - 1);
+      if (k % n < n - 1) flood(k + 1);
+      if (k >= n) flood(k - n);
+      if (k < n * (n - 1)) flood(k + n);
+    }
+    for (let i = 0; i < this.share.length; i++) this.share[i] = landMask(i, 32, (x, z) => this.isSea(x, z)).filter(Boolean).length / 1024;
+  }
+
+  isSea(x: number, z: number): boolean {
+    const at = (v: number) => Math.min(SEA_RES - 1, Math.max(0, Math.floor((v / WORLD_SIZE) * SEA_RES)));
+    return this.sea[at(z) * SEA_RES + at(x)] === 1;
+  }
 
   static index(tx: number, tz: number): number {
     return tz * LAND_TILES + tx;
@@ -32,9 +68,21 @@ export class Land {
     return Land.index(tx, tz);
   }
 
+  /** The city may build here: its own parcel, or open water. */
   ownsPoint(x: number, z: number): boolean {
     const i = this.tileAt(x, z);
+    return i >= 0 && (this.owned[i] === 1 || this.share[i] === 0);
+  }
+
+  /** The city's own parcel (reshaping the ground needs this, so open water can't be filled in for free). */
+  holdsDeed(x: number, z: number): boolean {
+    const i = this.tileAt(x, z);
     return i >= 0 && this.owned[i] === 1;
+  }
+
+  /** Nothing left to buy. */
+  get soldOut(): boolean {
+    return this.owned.every((v, i) => v === 1 || this.share[i] === 0);
   }
 
   /** True if every parcel the rectangle touches is owned. */
@@ -73,11 +121,20 @@ export class Land {
     this.version++;
   }
 
-  /** Unowned parcels that touch owned land (the only ones for sale). */
+  /** Unowned land that touches owned land, directly or across open water (the only parcels for sale). */
   isBuyable(i: number): boolean {
-    if (this.owned[i]) return false;
-    const x = i % LAND_TILES, z = Math.floor(i / LAND_TILES);
-    return (x > 0 && !!this.owned[i - 1]) || (x < LAND_TILES - 1 && !!this.owned[i + 1]) || (z > 0 && !!this.owned[i - LAND_TILES]) || (z < LAND_TILES - 1 && !!this.owned[i + LAND_TILES]);
+    if (this.owned[i] || this.share[i] === 0) return false;
+    const seen = new Set([i]);
+    // A Set's loop also visits what is added to it while it runs.
+    for (const k of seen) {
+      const x = k % LAND_TILES;
+      for (const n of [x > 0 ? k - 1 : -1, x < LAND_TILES - 1 ? k + 1 : -1, k - LAND_TILES, k + LAND_TILES]) {
+        if (n < 0 || n >= this.owned.length) continue;
+        if (this.owned[n]) return true;
+        if (this.share[n] === 0) seen.add(n);
+      }
+    }
+    return false;
   }
 
   get buyable(): number[] {

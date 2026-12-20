@@ -8,6 +8,8 @@ export interface CameraState {
   distance: number;
   yaw: number;
   pitch: number;
+  /** Free cam only: height of the looked-at point above the ground. */
+  alt: number;
 }
 
 const MIN_DIST = 18;
@@ -40,8 +42,22 @@ export class CameraController {
   /** Classic camera style: Q / E style rotation keys turn the camera. */
   rotateKeys: () => boolean = () => false;
 
+  /** Free cam has no camera limits: any angle, any height, through anything. */
+  private get free(): boolean {
+    return !this.rotateKeys();
+  }
+
+  private clampPitch(p: number): number {
+    // Free cam stops just short of straight up / down, where the heading is undefined.
+    return this.free ? clamp(p, -1.57, 1.57) : clamp(p, 0.32, 1.5);
+  }
+
+  private clampDist(d: number): number {
+    return this.free ? Math.max(1, d) : clamp(d, MIN_DIST, MAX_DIST);
+  }
+
   constructor(private camera: THREE.PerspectiveCamera) {
-    this.goal = { x: WORLD_SIZE / 2, z: WORLD_SIZE / 2, distance: 600, yaw: DEFAULT_YAW, pitch: DEFAULT_PITCH };
+    this.goal = { x: WORLD_SIZE / 2, z: WORLD_SIZE / 2, distance: 600, yaw: DEFAULT_YAW, pitch: DEFAULT_PITCH, alt: 0 };
     this.cur = { ...this.goal };
   }
 
@@ -60,7 +76,7 @@ export class CameraController {
   }
 
   jumpTo(s: Partial<CameraState>): void {
-    Object.assign(this.goal, s);
+    Object.assign(this.goal, { alt: 0 }, s);
     Object.assign(this.cur, this.goal);
     this.flight = null;
   }
@@ -72,7 +88,7 @@ export class CameraController {
 
   /** Smooth cinematic flight to a point. */
   flyTo(x: number, z: number, distance?: number, dur = 1.4): void {
-    const to: CameraState = { ...this.goal, x, z, distance: distance ?? Math.min(this.goal.distance, 420) };
+    const to: CameraState = { ...this.goal, x, z, distance: distance ?? Math.min(this.goal.distance, 420), alt: 0 };
     this.flight = { from: { ...this.cur }, to, t: 0, dur };
   }
 
@@ -104,7 +120,7 @@ export class CameraController {
   rotate(dx: number, dy: number): void {
     const sgn = this.invertRotate ? -1 : 1;
     this.goal.yaw = this.goal.yaw + dx * 0.006 * sgn * this.lookSpeed;
-    this.goal.pitch = clamp(this.goal.pitch + dy * 0.005 * this.lookSpeed, 0.32, 1.5);
+    this.goal.pitch = this.clampPitch(this.goal.pitch + dy * 0.005 * this.lookSpeed);
     this.flight = null;
   }
 
@@ -115,18 +131,17 @@ export class CameraController {
   look(dx: number, dy: number): void {
     const g = this.goal;
     const sgn = this.invertRotate ? -1 : 1;
-    const cp = Math.cos(g.pitch);
-    // Camera position (ground-relative) before turning.
-    const px = g.x + Math.cos(g.yaw) * cp * g.distance;
-    const pz = g.z + Math.sin(g.yaw) * cp * g.distance;
-    const height = Math.sin(g.pitch) * g.distance;
+    const cp = Math.cos(g.pitch) * g.distance;
+    // Camera position before turning.
+    const px = g.x + Math.cos(g.yaw) * cp;
+    const pz = g.z + Math.sin(g.yaw) * cp;
+    const py = this.groundHeight(g.x, g.z) + g.alt + Math.sin(g.pitch) * g.distance;
     g.yaw += dx * 0.005 * sgn * this.lookSpeed;
-    g.pitch = clamp(g.pitch + dy * 0.004 * this.lookSpeed, 0.32, 1.5);
-    const cp2 = Math.cos(g.pitch);
-    // Keep the same height above the ground while the gaze tilts.
-    g.distance = clamp(height / Math.sin(g.pitch), MIN_DIST, MAX_DIST);
-    g.x = px - Math.cos(g.yaw) * cp2 * g.distance;
-    g.z = pz - Math.sin(g.yaw) * cp2 * g.distance;
+    g.pitch = this.clampPitch(g.pitch + dy * 0.004 * this.lookSpeed);
+    const cp2 = Math.cos(g.pitch) * g.distance;
+    g.x = px - Math.cos(g.yaw) * cp2;
+    g.z = pz - Math.sin(g.yaw) * cp2;
+    g.alt = py - this.groundHeight(g.x, g.z) - Math.sin(g.pitch) * g.distance;
     this.flight = null;
     this.clampGoal();
     this.onManualMove();
@@ -135,7 +150,7 @@ export class CameraController {
   /** Zooms toward a world point (the cursor) so the point under the mouse stays put. */
   zoom(delta: number, focus?: { x: number; z: number }): void {
     const factor = Math.exp(delta * 0.0012);
-    const nd = clamp(this.goal.distance * factor, MIN_DIST, MAX_DIST);
+    const nd = this.clampDist(this.goal.distance * factor);
     const real = nd / this.goal.distance;
     if (focus && real !== 1) {
       this.goal.x = focus.x + (this.goal.x - focus.x) * real;
@@ -147,6 +162,7 @@ export class CameraController {
   }
 
   private clampGoal(): void {
+    if (this.free) return;
     const m = -200;
     this.goal.x = clamp(this.goal.x, m, WORLD_SIZE - m);
     this.goal.z = clamp(this.goal.z, m, WORLD_SIZE - m);
@@ -157,7 +173,13 @@ export class CameraController {
     const k = this.keys;
     // Shift moves slowly for precise framing.
     const slow = k.has('ShiftLeft') || k.has('ShiftRight') ? 0.3 : 1;
-    const speed = this.goal.distance * 1.1 * dt * slow;
+    if (!this.free) {
+      // Back from free cam: return inside the limits.
+      this.goal.alt = 0;
+      this.goal.pitch = this.clampPitch(this.goal.pitch);
+      this.goal.distance = this.clampDist(this.goal.distance);
+    }
+    const speed = (this.free ? Math.max(60, this.goal.distance) : this.goal.distance) * 1.1 * dt * slow;
     let fx = 0, fz = 0;
     const held = (a: string) => this.isHeld(a, k);
     if (held('camForward')) fz += 1;
@@ -176,15 +198,18 @@ export class CameraController {
       const c = Math.cos(this.goal.yaw), s = Math.sin(this.goal.yaw);
       const forwardX = -c, forwardZ = -s;
       const rightX = -forwardZ, rightZ = forwardX;
-      this.goal.x += (forwardX * fz + rightX * fx) * speed;
-      this.goal.z += (forwardZ * fz + rightZ * fx) * speed;
+      // Free cam flies where it looks, up and down included.
+      const level = this.free ? Math.cos(this.goal.pitch) : 1;
+      if (this.free) this.goal.alt -= Math.sin(this.goal.pitch) * fz * speed;
+      this.goal.x += (forwardX * fz * level + rightX * fx) * speed;
+      this.goal.z += (forwardZ * fz * level + rightZ * fx) * speed;
       this.flight = null;
       this.clampGoal();
     }
     if (this.rotateKeys() && held('camRotateLeft')) this.goal.yaw -= dt * 1.6;
     if (this.rotateKeys() && held('camRotateRight')) this.goal.yaw += dt * 1.6;
-    if (held('camTiltUp')) this.goal.pitch = clamp(this.goal.pitch + dt * 0.9, 0.32, 1.5);
-    if (held('camTiltDown')) this.goal.pitch = clamp(this.goal.pitch - dt * 0.9, 0.32, 1.5);
+    if (held('camTiltUp')) this.goal.pitch = this.clampPitch(this.goal.pitch + dt * 0.9);
+    if (held('camTiltDown')) this.goal.pitch = this.clampPitch(this.goal.pitch - dt * 0.9);
     if (held('camZoomIn')) this.zoom(-dt * 900);
     if (held('camZoomOut')) this.zoom(dt * 900);
 
@@ -208,17 +233,19 @@ export class CameraController {
       this.cur.distance = lerp(this.cur.distance, this.goal.distance, damp(8, dt));
       this.cur.yaw = this.cur.yaw + wrapAngle(this.goal.yaw - this.cur.yaw) * damp(10, dt);
       this.cur.pitch = lerp(this.cur.pitch, this.goal.pitch, damp(10, dt));
+      this.cur.alt = lerp(this.cur.alt, this.goal.alt, a);
     }
     this.apply(dt);
   }
 
   apply(dt = 0): void {
     const c = this.cur;
-    const gy = this.groundHeight(c.x, c.z);
+    const free = this.free;
+    const gy = this.groundHeight(c.x, c.z) + (free ? c.alt : 0);
     this.target.set(c.x, gy, c.z);
     // Flatten the view a bit when zoomed in close for a street-level feel.
     const closeTilt = clamp((c.distance - 30) / 250, 0, 1);
-    const pitch = lerp(Math.min(c.pitch, 0.55), c.pitch, closeTilt);
+    const pitch = free ? c.pitch : lerp(Math.min(c.pitch, 0.55), c.pitch, closeTilt);
     const cp = Math.cos(pitch);
     const offX = Math.cos(c.yaw) * cp * c.distance;
     const offZ = Math.sin(c.yaw) * cp * c.distance;
@@ -227,16 +254,17 @@ export class CameraController {
     const camX = c.x + offX;
     const camZ = c.z + offZ;
     const floor = this.groundHeight(camX, camZ) + 6;
-    if (camY < floor) camY = floor;
+    if (!free && camY < floor) camY = floor;
     // Rise over buildings instead of clipping through them (eased so it never pops).
     const roof = this.obstacleHeight(camX, camZ) + 4;
-    const need = Math.max(0, roof - camY);
+    const need = free ? 0 : Math.max(0, roof - camY);
     this.lift = dt > 0 ? lerp(this.lift, need, damp(need > this.lift ? 14 : 4, dt)) : need;
     camY += this.lift;
     this.camera.position.set(camX, camY, camZ);
     this.camera.lookAt(this.target);
-    this.camera.near = clamp(c.distance * 0.02, 0.5, 30);
-    this.camera.far = 16000;
+    // Free cam can be right next to anything, or any distance away.
+    this.camera.near = free ? 1 : clamp(c.distance * 0.02, 0.5, 30);
+    this.camera.far = free ? 16000 + c.distance * 2 : 16000;
     this.camera.updateProjectionMatrix();
   }
 

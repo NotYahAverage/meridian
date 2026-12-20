@@ -49,11 +49,12 @@ test('research centre to a discovered building, through save and load', async ({
   let design: string | null = null;
   for (let attempt = 0; attempt < 8 && !design; attempt++) {
     // Prefer a proposal that can become a facility.
-    const plans = page.locator('.rs-plan');
-    const n = await plans.count();
+    const picks = page.locator('.rs-pick');
+    const n = await picks.count();
     let pick = 0;
-    for (let i = 0; i < n; i++) if ((await plans.nth(i).innerText()).includes('New ')) { pick = i; break; }
-    const ready = plans.nth(pick).locator('button.btn.primary');
+    for (let i = 0; i < n; i++) if ((await picks.nth(i).innerText()).includes('New ')) { pick = i; break; }
+    await picks.nth(pick).click();
+    const ready = page.locator('.rs-plan button.btn.primary');
     await expect(ready).toBeEnabled();
     await ready.click();
     await expect(page.locator('.rs-active')).toBeVisible();

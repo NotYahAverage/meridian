@@ -1,6 +1,6 @@
 import { Music } from './Music';
 
-export type Sfx = 'click' | 'tick' | 'select' | 'build' | 'bulldoze' | 'zone' | 'error' | 'notify' | 'good' | 'milestone' | 'warning' | 'open' | 'close' | 'dig' | 'plant' | 'chop';
+export type Sfx = 'click' | 'tick' | 'select' | 'build' | 'bulldoze' | 'zone' | 'error' | 'notify' | 'good' | 'milestone' | 'warning' | 'open' | 'close' | 'dig' | 'plant' | 'chop' | 'pen' | 'stamp' | 'paper';
 
 /**
  * Interface sounds recorded from JDSherbert's Ultimate UI SFX Pack (trimmed to
@@ -403,6 +403,19 @@ export class AudioEngine {
         // Soft rustle of leaves and a thud of soil.
         this.burst(0.16, 3200, 'bandpass', 0.09, 0, 1.4);
         this.tone(110, 0.08, 'sine', 0.08, 0.02, 80);
+        break;
+      case 'pen':
+        // A nib catching on paper.
+        this.burst(0.05, 2600 + Math.random() * 1800, 'bandpass', 0.07);
+        break;
+      case 'stamp':
+        // Wood on a desk: all noise, no notes.
+        this.burst(0.22, 170, 'lowpass', 1);
+        this.burst(0.05, 1100, 'lowpass', 0.45);
+        this.burst(0.12, 5200, 'highpass', 0.06, 0.04);
+        break;
+      case 'paper':
+        this.burst(0.22, 3200, 'bandpass', 0.14, 0, 0.6);
         break;
       case 'chop':
         this.burst(0.06, 2400, 'highpass', 0.18);

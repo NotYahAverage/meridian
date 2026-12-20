@@ -99,7 +99,7 @@ export class Renderer {
     // lookup when it redraws the map, so shadows never slip against what casts them.)
     const sm = this.renderer.shadowMap;
     sm.autoUpdate = false;
-    if (++this.shadowAge >= 2) {
+    if (++this.shadowAge >= (this.quality.unlimited ? 1 : 2)) {
       sm.needsUpdate = true;
       this.shadowAge = 0;
     }

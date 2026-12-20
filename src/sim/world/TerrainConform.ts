@@ -52,6 +52,19 @@ export function conformTerrain(terrain: Terrain, net: RoadNetwork, buildings: Bu
     }
   }
 
+  // Where lots at different heights meet, the lower one wins: ground never pokes up through a floor.
+  for (const b of buildings.queryRect(rect.minX - pad, rect.minZ - pad, rect.maxX + pad, rect.maxZ + pad)) {
+    const o = lotOBB(b);
+    const [minX, minZ, maxX, maxZ] = obbBounds(o);
+    for (let iz = Math.max(iz0, Math.floor((minZ - HM_STEP) / HM_STEP)); iz <= Math.min(iz1, Math.ceil((maxZ + HM_STEP) / HM_STEP)); iz++) {
+      for (let ix = Math.max(ix0, Math.floor((minX - HM_STEP) / HM_STEP)); ix <= Math.min(ix1, Math.ceil((maxX + HM_STEP) / HM_STEP)); ix++) {
+        const i = iz * HM_RES + ix;
+        // (A cell's reach beyond the edge, so the triangles crossing into the lot stay below it too.)
+        if (distanceToOBB(o, ix * HM_STEP, iz * HM_STEP) < HM_STEP) H[i] = Math.min(H[i], b.y - 0.06);
+      }
+    }
+  }
+
   // Roads: distance to the nearest road edge per vertex.
   if (edgeBuf.length < w * h) edgeBuf = new Float32Array(w * h);
   edgeBuf.fill(1e9, 0, w * h);
@@ -89,7 +102,8 @@ export function conformTerrain(terrain: Terrain, net: RoadNetwork, buildings: Bu
       const e = edgeBuf[(iz - iz0) * w + (ix - ix0)];
       if (e >= ROAD_BLEND) continue;
       const i = iz * HM_RES + ix;
-      const wgt = 1 - smoothstep(0.6, ROAD_BLEND, e);
+      // Flat for a whole cell beyond the edge: a triangle from any higher vertex can't spill over the sidewalk.
+      const wgt = 1 - smoothstep(HM_STEP, ROAD_BLEND, e);
       const deck = BR[i] > R[i];
       // Bridges span open water and steep drops on piers instead of fill.
       if (deck && (B[i] < WATER_LEVEL + 0.6 || BR[i] - B[i] > 3.5)) continue;

@@ -30,6 +30,9 @@ const EXAMPLES = [
 
 const CAT_ORDER: IdeaCategory[] = ['use', 'height', 'material', 'roof', 'feature', 'character'];
 
+/** Roof tiles draw their own shape; wall tiles get a swatch from the stylesheet. */
+export const ROOF_ICON: Record<string, string> = { gable: 'roofGable', hip: 'roofHip', flat: 'roofFlat', mansard: 'roofMansard', greenroof: 'roofGreen', butterfly: 'roofButterfly', sawtooth: 'roofSawtooth', vault: 'roofVault' };
+
 type Tab = 'design' | 'prototypes' | 'styles' | 'people' | 'ideas';
 
 /** Buildings in an adopted style lit up on the map. */
@@ -66,7 +69,6 @@ export class DesignStudio extends Modal {
     img?: HTMLImageElement;
     spin?: HTMLElement;
     name?: HTMLInputElement;
-    desc?: HTMLElement;
     stats?: HTMLElement;
     sketches?: HTMLElement;
   } = {};
@@ -190,20 +192,23 @@ export class DesignStudio extends Modal {
     });
     name.addEventListener('keydown', (e) => { if (e.code !== 'Escape') e.stopPropagation(); });
     this.els.name = name;
-    this.els.desc = h('div', { class: 'ds-desc' });
     this.els.stats = h('div', { class: 'ds-stats' });
     this.els.sketches = h('div', { class: 'ds-sketches' });
     b.append(
       h('div', { class: 'ds-wrap' },
         h('div', { class: 'ds-left' },
           this.refineBanner(),
-          h('label', { class: 'ds-label' }, this.refining ? 'Change what you want to change' : 'Describe a building in your own words'),
-          text,
-          h('div', { class: 'ds-try' }, h('span', null, 'Try:'), ...EXAMPLES.slice(0, 4).map((ex) => h('button', { class: 'rs-link', onclick: () => { this.input = { text: ex, added: [], removed: [] }; this.nameEdited = false; text.value = ex; this.refresh(); } }, ex))),
-          h('div', { class: 'ds-section' }, 'What your architects understood'),
+          h('div', { class: 'ds-ask' }, text,
+            h('button', { class: 'icon-btn ds-dice', 'aria-label': 'Surprise me', 'data-tip': 'Surprise me', onclick: () => {
+              const ex = EXAMPLES[(EXAMPLES.indexOf(text.value) + 1) % EXAMPLES.length];
+              this.input = { text: ex, added: [], removed: [] };
+              this.nameEdited = false;
+              text.value = ex;
+              this.refresh();
+            } }, icon('dice', 16)),
+          ),
           this.els.chips,
           this.els.notes,
-          h('div', { class: 'ds-section' }, 'Or mix ideas by hand'),
           this.els.cards,
           h('div', { class: 'ds-section' }, 'Sketchbook'),
           this.els.sketches,
@@ -211,7 +216,6 @@ export class DesignStudio extends Modal {
         h('div', { class: 'ds-right' },
           pic,
           name,
-          this.els.desc,
           this.els.stats,
           this.actions(text),
         ),
@@ -232,7 +236,6 @@ export class DesignStudio extends Modal {
         h('button', { class: 'icon-btn small', 'aria-label': 'Stop refining', 'data-tip': 'Stop refining', onclick: () => { this.refining = 0; this.render(); } }, icon('close', 13))),
       worst.length ? h('div', { class: 'tr-quotes' }, ...worst.map((r) => this.quote(r))) : null,
       ...v.advice.map((a) => h('div', { class: 'tr-advice-item' }, icon('info', 12), a)),
-      h('div', { class: 'hint small' }, 'Edit, then build again. Testing is a month shorter.'),
     );
   }
 
@@ -242,7 +245,7 @@ export class DesignStudio extends Modal {
     const inPlace = !!t && t.state === 'done' && !!city.buildings.get(t.buildingId);
     return h('div', { class: 'ds-actions' },
       h('button', { class: 'btn', onclick: () => { this.input = { text: '', added: [], removed: [] }; this.name = ''; this.nameEdited = false; this.refining = 0; text.value = ''; this.render(); this.els.text?.focus(); } }, 'Start over'),
-      h('button', { class: 'btn', onclick: () => this.save() }, icon('save', 14), 'Save to sketchbook'),
+      h('button', { class: 'btn', onclick: () => this.save() }, icon('save', 14), 'Save'),
       inPlace ? h('button', { class: 'btn ds-rebuild', 'data-tip': `Replace ${t!.name} with the new version on the same lot`, onclick: () => this.rebuild() }, icon('upgrade', 14), 'Rebuild on its lot') : null,
       h('button', { class: 'btn primary ds-build', onclick: () => this.build() }, icon('build', 14), t ? 'Build revised prototype' : 'Build prototype'),
     );
@@ -272,7 +275,7 @@ export class DesignStudio extends Modal {
     // Chips.
     const chips = this.els.chips;
     chips.innerHTML = '';
-    if (!this.input.text.trim() && !this.input.added.length) chips.append(h('div', { class: 'hint small' }, 'Describe it: materials, height, roof, gardens…'));
+    if (!this.input.text.trim() && !this.input.added.length) chips.append(h('div', { class: 'hint small' }, 'Type, or tap tiles'));
     for (const ch of c.chips) chips.append(this.chip(ch));
     for (const ch of c.locked) chips.append(this.chip(ch));
     // Notes and words it didn't know.
@@ -282,7 +285,7 @@ export class DesignStudio extends Modal {
       const def = COMBO_BY_ID.get(id)!;
       const isNew = !city.design.found.has(id);
       notes.append(h('div', { class: `ds-combo${isNew ? ' new' : ''}`, 'data-combo': id, 'data-tip': `${def.blurb} Once a design with it is adopted: ${def.effect.charAt(0).toLowerCase()}${def.effect.slice(1)}` },
-        icon(def.icon, 14), h('b', null, def.name), h('span', null, isNew ? 'New combo! Save or build it to discover it.' : def.effect)));
+        icon(def.icon, 14), h('b', null, def.name), h('span', null, isNew ? 'New combo!' : def.effect)));
     }
     for (const n of c.notes) notes.append(h('div', { class: 'ds-note' }, icon('info', 12), n));
     for (const id of c.blocked) notes.append(h('div', { class: 'ds-note' }, icon('close', 12), `No ${IDEA_BY_ID.get(id)?.name.toLowerCase() ?? id}.`));
@@ -306,31 +309,37 @@ export class DesignStudio extends Modal {
           const lockedIdea = !known.has(i.id);
           return h('button', {
             class: `ds-card${on ? ' on' : ''}${lockedIdea ? ' locked' : ''}`,
+            'data-idea': i.id,
             'data-tip': lockedIdea ? `${i.name} — locked. ${i.unlock?.hint ?? ''}` : `${i.name}: ${i.blurb}`,
             'aria-pressed': on ? 'true' : 'false',
             onclick: () => (lockedIdea ? this.game.toastError(`${i.name} is locked: ${i.unlock?.hint ?? ''}`) : on ? this.remove(i.id) : this.add(i.id)),
-          }, lockedIdea ? icon('lock', 12) : icon(i.icon, 12), i.name);
+          },
+          cat === 'material' ? h('i', { class: 'ds-swatch' }) : icon(ROOF_ICON[i.id] ?? i.icon, 22),
+          h('span', null, i.name),
+          lockedIdea ? icon('lock', 11) : null);
         })),
       ));
     }
     // Name, description and numbers.
     if (!this.nameEdited) this.name = c.name;
     this.els.name!.value = this.name;
-    this.els.desc!.textContent = c.description;
     const spec = protoSpec(c);
     const ax = c.look.axes;
     this.els.stats!.innerHTML = '';
+    const kind = c.kind === 'officeTower' ? 'Office tower' : c.kind === 'midrise' ? 'Mid-rise' : c.kind === 'lowrise' ? 'Low-rise' : c.kind === 'mixeduse' ? 'Over shops' : c.kind === 'townhouse' ? 'Row houses' : c.kind[0].toUpperCase() + c.kind.slice(1);
+    const fact = (value: string, label: string, tip: string) => h('div', { class: 'ds-fact', 'data-tip': tip }, h('b', null, value), h('span', null, label));
     this.els.stats!.append(
-      h('div', { class: 'rs-grid' },
-        h('span', null, 'Building'), h('b', null, `${c.kind === 'officeTower' ? 'Office tower' : c.kind === 'midrise' ? 'Mid-rise block' : c.kind === 'lowrise' ? 'Low-rise block' : c.kind === 'mixeduse' ? 'Homes over shops' : c.kind === 'townhouse' ? 'Row houses' : c.kind[0].toUpperCase() + c.kind.slice(1)}${c.kind === 'house' || c.kind === 'townhouse' || c.kind === 'shop' ? '' : ` · ${c.floors} storeys`}`),
-        h('span', null, spec.households ? 'Homes' : 'Jobs'), h('b', null, spec.households ? `about ${formatInt(spec.households)} household${spec.households === 1 ? '' : 's'}${spec.jobs ? ` · ${formatInt(spec.jobs)} jobs` : ''}` : `about ${formatInt(spec.jobs)}`),
-        h('span', null, 'Windows'), h('b', null, WINDOW_TYPES[c.look.windows[0]] ?? '—'),
-        h('span', null, 'Prototype'), h('b', null, `${formatMoney(spec.cost)} · tested for ${c.ambition} month${c.ambition === 1 ? '' : 's'}`),
+      h('div', { class: 'ds-facts' },
+        fact(`${c.floors} fl`, kind, `${WINDOW_TYPES[c.look.windows[0]] ?? '—'} windows`),
+        fact(formatInt(spec.households || spec.jobs), spec.households ? 'Homes' : 'Jobs', spec.households && spec.jobs ? `Plus ${formatInt(spec.jobs)} jobs` : 'Roughly'),
+        fact(formatMoney(spec.cost), 'Prototype', 'What the prototype costs'),
+        fact(`${c.ambition} mo`, 'Test', 'How long residents judge it'),
       ),
-      h('div', { class: 'ds-who' }, h('span', { class: 'ds-who-label' }, 'Who’ll like it'), ...predictGroups(c).map((p) => {
+      h('div', { class: 'ds-who-label' }, 'Who’ll like it'),
+      h('div', { class: 'ds-who' }, ...predictGroups(c).map((p) => {
         const g = GROUP_BY_ID.get(p.id)!;
         const mood = p.score > 0.15 ? 'pos' : p.score < -0.15 ? 'neg' : 'meh';
-        return h('span', { class: `ds-who-chip ${mood}`, style: `--g:${g.color}`, 'data-tip': `${g.name} (${Math.round(city.people.share(g.id) * 100)}% of households): likely ${approvalFromScore(p.score)}% approval` }, h('i', null), g.short, h('b', null, mood === 'pos' ? '▲' : mood === 'neg' ? '▼' : '•'));
+        return h('span', { class: `ds-who-chip ${mood}`, style: `--g:${g.color}`, 'data-tip': `${g.name} (${Math.round(city.people.share(g.id) * 100)}% of households): likely ${approvalFromScore(p.score)}% approval` }, h('b', null, mood === 'pos' ? '▲' : mood === 'neg' ? '▼' : '–'), h('span', null, h('i', null), g.short));
       })),
       h('div', { class: 'ds-axes' }, ...AXES.map((a) => {
         const v = ax[a.id];
@@ -501,7 +510,7 @@ export class DesignStudio extends Modal {
     if (!city || !el) return;
     el.innerHTML = '';
     if (!city.design.sketches.length) {
-      el.append(h('div', { class: 'hint small' }, 'Designs you save appear here. Build one as a prototype to find out what people think of it.'));
+      el.append(h('div', { class: 'hint small' }, 'Saved designs appear here'));
       return;
     }
     for (const sk of [...city.design.sketches].reverse()) {

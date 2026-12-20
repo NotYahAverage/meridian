@@ -1,3 +1,5 @@
+import { stageOf } from '../../sim/mayor/Mayor';
+import { cladding, ProjectSites } from './ProjectSites';
 import * as THREE from 'three';
 import type { Building } from '../../sim/buildings/Buildings';
 import type { City } from '../../sim/City';
@@ -212,6 +214,9 @@ export class BuildingRenderer {
   /** Per-building overlay value provider (0 = none, else 1–255). */
   overlayValue: ((b: Building) => number) | null = null;
   private stateTimer = 0;
+  /** Construction stage each developer project was last drawn at. */
+  private stages = new Map<number, number>();
+  private sites: ProjectSites;
 
   constructor(private city: City) {
     this.stateTex = new THREE.DataTexture(this.stateData, STATE_SIZE, STATE_SIZE, THREE.RGBAFormat);
@@ -227,6 +232,7 @@ export class BuildingRenderer {
     };
     this.material = createBuildingMaterial(this.uniforms);
     this.depthMaterial = createBuildingDepthMaterial(this.uniforms);
+    this.sites = new ProjectSites(city, this.material, this.depthMaterial, this.group);
     for (let i = 0; i < CHUNKS * CHUNKS; i++) this.chunks.push({ mesh: null, lod: null, ids: new Set() });
   }
 
@@ -236,6 +242,7 @@ export class BuildingRenderer {
     for (const c of this.chunks) c.ids.clear();
     this.cache.clear();
     this.completed.clear();
+    this.stages.clear();
     for (const b of this.city.buildings.all.values()) {
       const ch = buildingChunk(b);
       this.chunks[ch].ids.add(b.id);
@@ -460,7 +467,9 @@ export class BuildingRenderer {
         }
       } else if (b.state === BuildingState.Construction || b.progress < 1) {
         // Tower crane for taller construction projects.
-        if (geo.height > 14) {
+        const stage = this.city.mayor.projectOf(b.id) ? stageOf(b.progress) : null;
+        // A developer's crane stands for the frame and the facade; others only on tall builds.
+        if (stage === null ? geo.height > 14 : stage === 2 || stage === 3) {
           const ca = Math.cos(b.angle), sa = Math.sin(b.angle);
           const lx = b.hw - 2.5, lz = b.hd - 3;
           list.push({ kind: 'crane', x: b.cx + lx * ca - lz * sa, y: b.y, z: b.cz + lx * sa + lz * ca, rot: b.angle + Math.PI * 0.75, scale: Math.max(0.6, Math.min(1.6, geo.height / 40)) });
@@ -478,6 +487,7 @@ export class BuildingRenderer {
     this.stateTimer = 0.15;
     const d = this.stateData;
     const ov = this.overlayValue;
+    const staged = new Set(this.city.mayor.projects.map((p) => p.buildingId));
     for (const b of this.city.buildings.all.values()) {
       const o = b.slot * 4;
       if (o < 0 || o >= d.length) continue;
@@ -488,6 +498,15 @@ export class BuildingRenderer {
       if (b.state === BuildingState.Burning) flags |= 2;
       // Research centres with an experiment running work late (lit windows).
       if (b.kind === 'service' && this.city.research.centers.get(b.id)?.active) flags |= 4;
+      if (b.progress < 1 && staged.has(b.id)) {
+        flags |= 8;
+        d[o] = cladding(b.progress, this.cache.get(b.id)?.geo.height ?? 0);
+        const stage = stageOf(b.progress);
+        if (this.stages.get(b.id) !== stage) {
+          this.stages.set(b.id, stage);
+          this.propsDirty.add(buildingChunk(b));
+        }
+      }
       d[o + 2] = flags;
       d[o + 3] = ov ? ov(b) : 0;
       const wasDone = this.completed.has(b.id);
@@ -499,6 +518,7 @@ export class BuildingRenderer {
       }
     }
     this.stateTex.needsUpdate = true;
+    this.sites.update((id) => this.geometryOf(id));
   }
 
   /** Marks buildings until clearMarks(): hover and selection show over them and leave them be. */

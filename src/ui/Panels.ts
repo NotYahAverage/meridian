@@ -14,7 +14,7 @@ import { projectEconomy, tourismIncome } from '../sim/CitySim';
 import { isLocalPolicy, LOCAL_POLICIES, POLICIES, POLICY_BY_ID } from '../sim/policies/Policies';
 import { BUS, lineProblemText } from '../sim/transit/Transit';
 import { type Series, drawChart } from './charts';
-import { Land } from '../sim/world/Land';
+import { Land, landMask } from '../sim/world/Land';
 import { h, setText } from './dom';
 import { icon } from './icons';
 
@@ -857,7 +857,7 @@ export class LandPanel extends Panel {
     b.innerHTML = '';
     if (!city) return;
     const land = city.land;
-    if (land.allOwned) {
+    if (land.soldOut) {
       b.append(h('div', { class: 'hint' }, 'Your city owns the whole map.'));
       return;
     }
@@ -869,7 +869,12 @@ export class LandPanel extends Panel {
       const owned = land.owned[i] === 1;
       const buyable = land.isBuyable(i);
       const cost = buyable ? city_.landPrice(i) : 0;
-      grid.append(h('button', {
+      const water = !owned && land.share[i] === 0;
+      if (water) {
+        grid.append(h('span'));
+        continue;
+      }
+      const cell = h('button', {
         class: `land-cell${owned ? ' owned' : buyable ? ' buyable' : ''}${i === here ? ' here' : ''}`,
         'data-tile': String(i),
         'aria-label': owned ? 'Owned parcel' : buyable ? `Parcel for sale, ${formatMoney(cost)}` : 'Parcel not for sale yet',
@@ -887,13 +892,36 @@ export class LandPanel extends Panel {
           }
           this.render();
         },
-      }));
+      });
+      if (land.share[i] < 1) {
+        cell.classList.add('shore');
+        cell.innerHTML = shoreShape(landMask(i, 16, (x, z) => land.isSea(x, z)), 16);
+      }
+      grid.append(cell);
     }
+    const dryParcels = land.share.filter((s, i) => s > 0 || land.owned[i] === 1).length;
     b.append(
       h('div', { class: 'hint' }, 'Click a blue parcel to buy it.'),
-      row('Owned', `${land.ownedCount} of ${land.owned.length} parcels`),
+      row('Owned', `${land.ownedCount} of ${dryParcels} parcels`),
       grid,
       h('div', { class: 'land-legend muted small' }, h('span', { class: 'land-key owned' }), 'Owned', h('span', { class: 'land-key buyable' }), 'For sale', h('span', { class: 'land-key' }), 'Not yet'),
     );
   }
+}
+
+/** A shoreline parcel's dry ground, outlined, for its map cell. */
+function shoreShape(mask: boolean[], n: number): string {
+  const dry = (x: number, y: number) => x >= 0 && y >= 0 && x < n && y < n && mask[y * n + x];
+  let fill = '', edge = '';
+  for (let y = 0; y < n; y++) {
+    for (let x = 0; x < n; x++) {
+      if (!dry(x, y)) continue;
+      fill += `M${x} ${y}h1v1h-1z`;
+      if (!dry(x, y - 1)) edge += `M${x} ${y}h1`;
+      if (!dry(x, y + 1)) edge += `M${x} ${y + 1}h1`;
+      if (!dry(x - 1, y)) edge += `M${x} ${y}v1`;
+      if (!dry(x + 1, y)) edge += `M${x + 1} ${y}v1`;
+    }
+  }
+  return `<svg viewBox="0 0 ${n} ${n}" aria-hidden="true"><path class="fill" d="${fill}"/><path class="edge" d="${edge}"/></svg>`;
 }

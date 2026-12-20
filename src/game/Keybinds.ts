@@ -45,6 +45,7 @@ export const ACTIONS: ActionDef[] = [
   { id: 'speed3', label: 'Very fast', group: 'Game', defaults: ['Shift+Digit3'] },
   { id: 'save', label: 'Save', group: 'Game', defaults: ['Ctrl+KeyS'] },
   { id: 'photo', label: 'Photo mode', group: 'Game', defaults: ['KeyP'] },
+  { id: 'office', label: "Mayor's office", group: 'Game', defaults: ['KeyM'] },
 
   { id: 'layers', label: 'Map layers', group: 'Panels', defaults: ['KeyL'] },
   { id: 'layerCycle', label: 'Next map layer', group: 'Panels', defaults: ['Tab'] },

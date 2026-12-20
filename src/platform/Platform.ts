@@ -141,7 +141,7 @@ export const platform = {
 
 /** Player preferences persisted in localStorage. */
 export interface Settings {
-  quality: 'low' | 'medium' | 'high';
+  quality: 'low' | 'medium' | 'high' | 'ultra';
   dayNight: boolean;
   /** With the day & night cycle on: only the daylight hours, from sunrise to sunset, on a loop. */
   dayOnly?: boolean;
@@ -166,6 +166,8 @@ export interface Settings {
   autosave: boolean;
   trafficDensity: number;
   showIcons: boolean;
+  /** Leave zoned-but-empty land unmarked while the select tool is out. */
+  hideZonesInSelect?: boolean;
   tutorial: boolean;
   streetNames: boolean;
   /** A notice at the top of the screen when someone invites you to build. */
@@ -206,6 +208,7 @@ export const DEFAULT_SETTINGS: Settings = {
   autosave: true,
   trafficDensity: 1,
   showIcons: true,
+  hideZonesInSelect: false,
   tutorial: true,
   streetNames: true,
   inviteNotifications: true,

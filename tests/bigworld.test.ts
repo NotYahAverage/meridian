@@ -46,7 +46,8 @@ describe('the bigger world', () => {
       expect(b, `building ${id}`).toBeTruthy();
       expect(b.cx).toBeCloseTo(x + O, 2);
       expect(b.cz).toBeCloseTo(z + O, 2);
-      expect(city.terrain.heightAt(b.cx, b.cz)).toBeCloseTo(h, 1);
+      // (Lots by a road shift a few cm with how its verge is graded.)
+      expect(Math.abs(city.terrain.heightAt(b.cx, b.cz) - h)).toBeLessThan(0.1);
     }
     const nat = city.nature;
     // Natural trees keep their identities; the ones the player cleared stay gone.

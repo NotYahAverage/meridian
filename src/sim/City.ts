@@ -47,6 +47,7 @@ import type { ScenarioState } from './progress/Scenarios';
 import { AREA_ROAD_REACH, SERVICE_BY_ID } from './services/ServiceTypes';
 import { ZoneMap } from './zoning/ZoneMap';
 import { BikeRequests } from './mobility/BikeRequests';
+import { Mayor } from './mayor/Mayor';
 import { BuildingState, Problem } from './types';
 
 export type CityEvents = {
@@ -69,6 +70,7 @@ export type CityEvents = {
     | { type: 'protest'; group: GroupId; protest: number }
     | { type: 'leaving'; group: GroupId; households: number };
   bike: { type: 'request'; request: number } | { type: 'answer'; request: number; approved: boolean };
+  mayor: { type: 'proposal' | 'closed'; id: number };
   research: { type: 'discovery' | 'decision' | 'failure' | 'milestone' | 'retrofit'; centerId: number; discoveryId?: string; recordId?: string; outcome?: string; milestoneId?: string };
 };
 
@@ -157,6 +159,8 @@ export class City {
   readonly mobility: Mobility;
   /** Residents' requests for bike lanes on their roads. */
   readonly bikeRequests: BikeRequests;
+  /** Developers' proposals to the mayor and the projects they became. */
+  readonly mayor: Mayor;
   readonly zones: ZoneMap;
   readonly buildings = new Buildings();
   readonly population = new Population();
@@ -230,6 +234,8 @@ export class City {
     this.people = new People(this);
     this.terrain = new Terrain(opts.seed, opts.preset, { flat: opts.flatTerrain, base: opts.terrainBase });
     this.terrain.landCheck = (x, z) => this.land.ownsPoint(x, z);
+    // Before any save's terrain edits load, so the answer never changes.
+    this.land.survey((x, z) => this.terrain.isWater(x, z));
     this.nature = new Nature(this.terrain, opts.seed);
     this.weather = new Weather(opts.seed);
     this.disasters = new Disasters(this);
@@ -262,6 +268,7 @@ export class City {
     this.transit = new Transit(this);
     this.mobility = new Mobility(this);
     this.bikeRequests = new BikeRequests(this);
+    this.mayor = new Mayor(this);
     this.trips = new TripGenerator({
       buildings: this.buildings,
       population: this.population,
@@ -295,6 +302,7 @@ export class City {
       this.policies.local.delete(id);
       for (const b of this.buildings.all.values()) if (b.district === id) b.district = 0;
     };
+    this.spawner.held = (o) => this.mayor.holds(o);
     this.spawner.maxFloorsAt = (x, z) => (this.policies.in('highRiseBan', this.districts.at(x, z)) ? HIGH_RISE_CAP : Infinity);
     this.roads.onChange((c) => this.onRoadChange(c));
     if (!opts.empty) this.createStartingHighway();
@@ -441,25 +449,31 @@ export class City {
     this.land.startAround(st.x, st.z, extra);
   }
 
-  /** What a neighbouring parcel costs: rises with the land owned; water, steep and wooded ground is cheaper; busy streets add a little. */
+  /**
+   * What a parcel for sale costs: rises with the land owned; steep and wooded ground is cheaper; busy streets add a little.
+   * A shoreline parcel pays by the square of its dry share (half ocean: a quarter of the price).
+   */
   landPrice(i: number): number {
     const t = this.terrain, c = Land.center(i);
-    let f = 0;
+    let f = 0, n = 0;
     for (let a = -2; a <= 2; a++) {
       for (let b = -2; b <= 2; b++) {
         const x = c.x + (a * LAND_TILE) / 5, z = c.z + (b * LAND_TILE) / 5;
-        f += t.heightAt(x, z) < WATER_LEVEL + 0.6 || t.slopeAt(x, z) > 0.35 ? 0.35 : this.nature.countDisc(x, z, 60) > 25 ? 0.6 : 1;
+        if (this.land.isSea(x, z)) continue;
+        f += t.isWater(x, z) || t.slopeAt(x, z) > 0.35 ? 0.35 : this.nature.countDisc(x, z, 60) > 25 ? 0.6 : 1;
+        n++;
       }
     }
     const h = LAND_TILE / 2;
     const roads = Math.min(0.3, this.roads.segmentsIn(c.x - h, c.z - h, c.x + h, c.z + h).length * 0.01);
-    return Math.round((this.land.price * (f / 25) * (1 + roads)) / 1000) * 1000;
+    const share = this.land.share[i];
+    return Math.max(1, Math.round((this.land.price * (n ? f / n : 1) * share * share * (1 + roads)) / 1000)) * 1000;
   }
 
   /** Buys one parcel next to the city's land. */
   buyLand(i: number): { ok: boolean; error?: string; cost?: number } {
     const land = this.land;
-    if (!land.isBuyable(i)) return { ok: false, error: 'That parcel is not next to your land' };
+    if (!land.isBuyable(i)) return { ok: false, error: this.land.share[i] === 0 ? 'The ocean is not for sale' : 'That parcel is not next to your land' };
     const cost = this.landPrice(i);
     if (!this.economy.spend(cost, 'Construction')) return { ok: false, error: 'Not enough money' };
     land.grant(i);
@@ -525,6 +539,7 @@ export class City {
     this.buildings.remove(id);
     this.research.onBuildingRemoved(id);
     if (b.typeId === 'proto') this.design.onBuildingRemoved(b);
+    this.mayor.onBuildingRemoved(id, reason);
     const [minX, minZ, maxX, maxZ] = obbBounds(o);
     conformTerrain(this.terrain, this.roads, this.buildings, { minX: minX - 10, minZ: minZ - 10, maxX: maxX + 10, maxZ: maxZ + 10 });
     if (b.kind === 'service') {
@@ -532,7 +547,6 @@ export class City {
       if (b.typeId === 'metro_station') this.transit.metro.onBuildingRemoved(b.id);
     }
     this.events.emit('demolished', { x: b.cx, z: b.cz, kind: 'building' });
-    void reason;
     return b;
   }
 

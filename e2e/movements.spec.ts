@@ -37,7 +37,7 @@ test('combos, a movement is born, and its signature landmark', async ({ page }) 
   await expect(page.locator('.ds-combo.new[data-combo="gardenCity"]')).toBeVisible();
   await page.waitForTimeout(900);
   await shot(page, 'combo-design');
-  await page.locator('.ds-actions .btn', { hasText: 'Save to sketchbook' }).click();
+  await page.locator('.ds-actions .btn', { hasText: 'Save' }).click();
   expect(await game<boolean>(page, `return g.city.design.found.has('gardenCity');`)).toBe(true);
   await expect(page.locator('.ds-combo[data-combo="gardenCity"]:not(.new)')).toBeVisible();
   await page.locator('.design-modal .ci-tab', { hasText: 'Ideas' }).click();

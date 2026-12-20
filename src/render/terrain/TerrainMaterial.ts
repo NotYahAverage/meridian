@@ -20,13 +20,15 @@ export interface TerrainUniforms {
   uOuter: { value: number };
   /** Bare-soil freshness per heightmap vertex. */
   uSoilTex: { value: THREE.Texture };
-  /** Land parcels: r = owned, g = buyable (LAND_TILES square). */
+  /** Land parcels: r = owned, g = buyable, b = open water (LAND_TILES square). */
   uLandTex: { value: THREE.Texture };
+  /** 1 on and beside the ocean. */
+  uSeaTex: { value: THREE.Texture };
   /** 1 when some land is not owned (otherwise the shading is skipped). */
   uLandOn: { value: number };
 }
 
-export function createTerrainUniforms(zone: THREE.Texture, zonable: THREE.Texture, overlay: THREE.Texture, soil: THREE.Texture, land: THREE.Texture): TerrainUniforms {
+export function createTerrainUniforms(zone: THREE.Texture, zonable: THREE.Texture, overlay: THREE.Texture, soil: THREE.Texture, land: THREE.Texture, sea: THREE.Texture): TerrainUniforms {
   return {
     uZoneTex: { value: zone },
     uZonableTex: { value: zonable },
@@ -42,6 +44,7 @@ export function createTerrainUniforms(zone: THREE.Texture, zonable: THREE.Textur
     uOuter: { value: 0 },
     uSoilTex: { value: soil },
     uLandTex: { value: land },
+    uSeaTex: { value: sea },
     uLandOn: { value: 0 },
   };
 }
@@ -77,6 +80,7 @@ uniform float uZonableOpacity;
 uniform float uOverlayOpacity;
 uniform float uGridOpacity;
 uniform sampler2D uLandTex;
+uniform sampler2D uSeaTex;
 uniform float uLandOn;
 uniform vec4 uBrush;
 uniform vec3 uBrushColor;
@@ -99,6 +103,7 @@ vec3 g_extra = vec3(0.0);
 {
   vec2 wp = vWPos.xz;
   float h = vWPos.y;
+  float hw = fwidth(h);
   float slope = 1.0 - clamp(vWNormal.y, 0.0, 1.0);
   float n1 = m_fbm(wp * 0.0035);
   float n2 = m_fbm(wp * 0.021 + 7.0);
@@ -164,15 +169,20 @@ vec3 g_extra = vec3(0.0);
     float edge = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y)) * ${WORLD_SIZE.toFixed(1)};
     float line = (1.0 - smoothstep(0.0, 3.0, edge)) * uGridOpacity;
     col = mix(col, vec3(1.0, 0.85, 0.5), line);
-    // Land the city doesn't own is dimmed; parcels it can buy next get a faint blue edge.
+    // Land the city doesn't own is dimmed; parcels it can buy next get a blue edge around their dry ground.
     if (uLandOn > 0.5) {
       vec4 lt = texture2D(uLandTex, uv);
-      if (lt.r < 0.5) {
-        col = m_desat(col, 0.45) * mix(0.5, 0.68, lt.g);
+      if (lt.r < 0.5 && lt.b < 0.5) {
+        float ocean = step(0.5, texture2D(uSeaTex, uv).r);
+        float dry = mix(1.0, smoothstep(0.2, 0.6, h), ocean);
+        col = mix(col, m_desat(col, 0.45) * mix(0.5, 0.68, lt.g), dry);
         vec2 f = fract(uv * ${LAND_TILES.toFixed(1)});
         float e = min(min(f.x, 1.0 - f.x), min(f.y, 1.0 - f.y)) * ${LAND_TILE.toFixed(1)};
         float dash = step(0.5, fract((wp.x + wp.y) / 24.0));
-        float border = (1.0 - smoothstep(1.5, 4.0, e)) * lt.g * (0.45 + 0.4 * dash);
+        float border = (1.0 - smoothstep(1.5, 4.0, e)) * dry * (0.45 + 0.4 * dash);
+        // The shoreline, a couple of pixels wide at any zoom.
+        float coast = (1.0 - smoothstep(1.2, 2.4, abs(h - 0.6) / max(hw, 1e-4))) * ocean;
+        border = max(border, coast * 0.85) * lt.g;
         col = mix(col, vec3(0.36, 0.56, 0.98), border);
       }
     }

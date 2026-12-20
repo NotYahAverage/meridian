@@ -44,6 +44,8 @@ for (const style of ['classic', 'command'] as const) {
     await page.locator('.map-card.coastal').click();
     await page.locator('.btn', { hasText: 'Found city' }).click();
     await page.waitForFunction(() => (window as any).__meridian.game.state === 'playing', null, { timeout: 120_000 });
+    // The first meeting: sign to take office, then the tutorial has the screen.
+    await page.locator('.doc-sign').press('Enter');
     await expect(chapter(page)).toHaveText('Look around', { timeout: 20_000 });
     expect(await game<number>(page, `return g.speed;`)).toBe(0);
     await page.waitForTimeout(2500);

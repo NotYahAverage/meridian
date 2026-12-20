@@ -81,6 +81,7 @@ export function patchMaterial<T extends THREE.Material>(mat: T, key: string, hoo
 }
 
 export interface QualitySettings {
+  unlimited?: boolean;
   shadows: boolean;
   shadowSize: number;
   bloom: boolean;
@@ -90,10 +91,12 @@ export interface QualitySettings {
   ao: boolean;
 }
 
-export const QUALITY_PRESETS: Record<'low' | 'medium' | 'high', QualitySettings> = {
+export const QUALITY_PRESETS: Record<'low' | 'medium' | 'high' | 'ultra', QualitySettings> = {
   low: { shadows: false, shadowSize: 1024, bloom: false, pixelRatio: 1, antialias: false, ao: false },
   medium: { shadows: true, shadowSize: 2048, bloom: true, pixelRatio: 1, antialias: true, ao: true },
-  high: { shadows: true, shadowSize: 4096, bloom: true, pixelRatio: 2, antialias: true, ao: true },
+  high: { shadows: true, shadowSize: 4096, bloom: true, pixelRatio: 1.5, antialias: true, ao: true },
+  // Everything at its best, whatever it costs: native pixels, no detail distance, shadows every frame.
+  ultra: { shadows: true, shadowSize: 8192, bloom: true, pixelRatio: 4, antialias: true, ao: true, unlimited: true },
 };
 
 /**
@@ -103,9 +106,12 @@ export const QUALITY_PRESETS: Record<'low' | 'medium' | 'high', QualitySettings>
  */
 export const DETAIL_HALF = 1536;
 
+/** Ultra turns the detail square off. */
+export const detail = { unlimited: false };
+
 /** True when a square of half-size `half` centred at (x, z) lies wholly outside the detail square around (fx, fz). */
 export function beyondDetail(x: number, z: number, half: number, fx: number, fz: number): boolean {
-  return Math.max(Math.abs(x - fx), Math.abs(z - fz)) - half > DETAIL_HALF;
+  return !detail.unlimited && Math.max(Math.abs(x - fx), Math.abs(z - fz)) - half > DETAIL_HALF;
 }
 
 /**

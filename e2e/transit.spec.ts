@@ -67,7 +67,7 @@ test('public transit: depot, stops, line and buses', async ({ page }) => {
     await frames(page, 2);
     await page.mouse.click(s.x, s.y);
   }
-  await expect(page.locator('.tline')).toHaveCount(1);
+  await expect(page.locator('.tline')).toHaveCount(2); // the bus line, and the demo town's metro;
   await shot(page, 't2-line');
 
   // ── Finish the depot and run the city: buses drive the loop ──

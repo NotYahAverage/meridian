@@ -152,7 +152,7 @@ function terraformNow(city: City, s: TerraformStroke, apply = true): TerraformRe
       inside++;
       const k = (iz - win.iz0) * win.w + (ix - win.ix0);
       // Ground outside the city's land can't be reshaped.
-      const own = t.owned(ix * HM_STEP, iz * HM_STEP) ? 1 : 0;
+      const own = city.land.holdsDeed(ix * HM_STEP, iz * HM_STEP) ? 1 : 0;
       if (!own) unowned++;
       lockedArea += 1 - free[k] * own;
       const wgt = (1 - smoothstep(s.radius * 0.45, s.radius, dist)) * free[k] * own;

@@ -71,6 +71,9 @@ export const BRIDGE_COST_FACTOR = 4;
 /** Clicks and crossings this close to a junction use it, rather than making another beside it. */
 export const SNAP_NODE_RADIUS = 14;
 const MIN_PIECE = 7;
+/** Road left open between two junctions (room for a few waiting cars), and the two corners' share of the gap. */
+const MIN_OPEN = 20;
+const CORNERS = 12;
 /** A road passing this close to a junction goes through it. */
 const THROUGH_RADIUS = 10;
 /** Highway needed either side of a crossing to climb over it, plus the crossed road's half width. */
@@ -149,6 +152,39 @@ export function smoothControl(net: RoadNetwork, start: Snap, end: P2): P2 | null
   // The same distance from both ends, so the curve is even.
   const k = (len * len) / (2 * ahead);
   return { x: start.x - back.x * k, z: start.z - back.z * k };
+}
+
+/**
+ * Would the new road leave two junctions too close to hold a car between them?
+ * shortcut: only looks as far as the next node along an existing road; walk through plain joins if short pieces slip past.
+ */
+function crowdsJunction(net: RoadNetwork, half: number, start: Snap, end: Snap, events: PlanEvent[], length: number): boolean {
+  /** Widest road meeting at a node. */
+  const widest = (id: number) => Math.max(...net.getNode(id).segs.map((sid) => ROAD_TYPES[net.getSegment(sid).type].halfWidth));
+  const tooClose = (d: number, a: number, b: number) => d < MIN_OPEN + CORNERS + a + b;
+  /** A junction being made at `s` along an existing road: how near are that road's own? */
+  const splits = (segId: number, s: number) => {
+    const seg = net.getSegment(segId);
+    return ([[seg.a, s], [seg.b, seg.length - s]] as const).some(([id, d]) => net.getNode(id).segs.length >= 3 && tooClose(d, half, widest(id)));
+  };
+  /** Junctions along the new road: how far along, and how wide the roads it meets. */
+  const stops: [number, number][] = [];
+  for (const [snap, at] of [[start, 0], [end, length]] as const) {
+    if (snap.kind === 'segment') {
+      if (splits(snap.segId!, snap.s!)) return true;
+      stops.push([at, ROAD_TYPES[net.getSegment(snap.segId!).type].halfWidth]);
+    } else if (snap.kind === 'node' && net.getNode(snap.nodeId!).segs.length >= 2) stops.push([at, widest(snap.nodeId!)]);
+  }
+  for (const e of events) {
+    if (e.kind === 'node') stops.push([e.s, widest(e.nodeId!)]);
+    else if (e.kind === 'cross') {
+      const seg = net.getSegment(e.segId!);
+      if (splits(seg.id, projectOnPolyline(seg.poly, e.x, e.z, { s: 0, dist: 0, x: 0, z: 0, side: 1 }).s)) return true;
+      stops.push([e.s, ROAD_TYPES[seg.type].halfWidth]);
+    }
+  }
+  stops.sort((a, b) => a[0] - b[0]);
+  return stops.some(([s, w], i) => i > 0 && tooClose(s - stops[i - 1][0], stops[i - 1][1], w));
 }
 
 function fail(plan: RoadPlan, error: string): RoadPlan {
@@ -498,6 +534,8 @@ export function planRoad(
   for (let i = 1; i < stops.length; i++) {
     if (stops[i] - stops[i - 1] < MIN_PIECE) return fail(plan, 'Too close to an existing junction');
   }
+
+  if (!freeway && type !== 'ramp' && crowdsJunction(net, rt.halfWidth, start, end, merged, poly.length)) return fail(plan, 'Too close to another junction');
 
   // Connection angles at the endpoints.
   const dirStart = bezierTangent(start.x, start.z, ctrl.x, ctrl.z, end.x, end.z, 0, { x: 0, z: 0 });

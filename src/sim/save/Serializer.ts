@@ -26,6 +26,7 @@ import type { ResearchSave } from '../research/Research';
 import { hashStr } from '../research/Generate';
 import type { AchievementSave } from '../progress/Achievements';
 import type { BikeRequestsSave } from '../mobility/BikeRequests';
+import type { MayorSave } from '../mayor/Mayor';
 import type { ScenarioState } from '../progress/Scenarios';
 
 export const SAVE_FORMAT = 'meridian-city';
@@ -135,6 +136,7 @@ export interface SaveData {
   people?: PeopleSave;
   mobility?: MobilitySave;
   bikeRequests?: BikeRequestsSave;
+  mayor?: MayorSave;
 }
 
 const r3 = (v: number) => Math.round(v * 1000) / 1000;
@@ -267,6 +269,7 @@ function* serializeSteps(city: City): Generator<void, SaveData, void> {
     people: city.people.serialize(),
     mobility: city.mobility.serialize(),
     bikeRequests: city.bikeRequests.serialize(),
+    mayor: city.mayor.serialize(),
   };
 }
 
@@ -437,6 +440,7 @@ export function deserializeCity(raw: SaveData, opts: { flatTerrain?: number; ter
   city.people.load(data.people);
   city.mobility.load(data.mobility);
   city.bikeRequests.load(data.bikeRequests);
+  city.mayor.load(data.mayor);
   return city;
 }
 

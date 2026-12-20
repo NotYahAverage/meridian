@@ -1,5 +1,7 @@
 import type { Game } from '../game/Game';
 import { NewspaperDialog } from './Newspaper';
+import { MayorDesk } from './MayorDesk';
+import { windowize } from './windows';
 import type { Edition } from '../sim/news/News';
 import { ScenarioDialog, ScenarioResult } from './ScenarioDialogs';
 import { CoachMark } from './CoachMark';
@@ -94,6 +96,7 @@ export class UI {
   readonly scenarios: ScenarioDialog;
   readonly scenarioResult: ScenarioResult;
   readonly newspaper: NewspaperDialog;
+  readonly mayor: MayorDesk;
   readonly saveLoad: SaveLoadDialog;
   readonly coop: CoopDialog;
   readonly friends: FriendsDialog;
@@ -151,6 +154,7 @@ export class UI {
     this.scenarios = new ScenarioDialog(game);
     this.scenarioResult = new ScenarioResult(game);
     this.newspaper = new NewspaperDialog(game);
+    this.mayor = new MayorDesk(game);
     this.saveLoad = new SaveLoadDialog(game);
     this.settings = new SettingsDialog(game);
     this.help = new ControlsDialog(game);
@@ -165,7 +169,7 @@ export class UI {
     this.saveStatus = new SaveStatus(() => this.hud);
     this.perf = new PerfMeter(game);
     this.chapters = new ChaptersDialog(game);
-    this.modals = [this.newCity, this.scenarios, this.scenarioResult, this.newspaper, this.saveLoad, this.settings, this.help, this.coop, this.friends, this.chapters, this.research, this.studio, this.discovery, this.pause, this.confirmDialog, this.choiceDialog];
+    this.modals = [this.newCity, this.scenarios, this.scenarioResult, this.newspaper, this.mayor, this.saveLoad, this.settings, this.help, this.coop, this.friends, this.chapters, this.research, this.studio, this.discovery, this.pause, this.confirmDialog, this.choiceDialog];
     this.topbar = new TopBar(game);
     this.toolbar = new Toolbar(game);
     this.toasts = new Toasts(game);
@@ -193,16 +197,16 @@ export class UI {
       h('div', { class: 'ci-host' }, ...this.panels.filter((p) => p !== overlays).map((p) => p.el)),
     );
     this.layersHost = h('div', { class: 'layers-host' }, overlays.el);
+    windowize(this.info, this.info.querySelector<HTMLElement>('.ci-head')!);
+    windowize(overlays.el, overlays.el.querySelector<HTMLElement>('.panel-head')!);
     // Rail: construction tools come from the toolbar; analysis and information follow.
     const tb = this.toolbar;
     tb.addRailCaption('City');
-    tb.addRailButton('analysis', 'layers', 'Analysis', 'Map layers: traffic, land value, pollution, coverage…', () => this.togglePanel('overlays'), 'layers');
+    // The office leads the rail: it is where the mayor's work starts.
+    tb.rail.prepend(tb.addRailButton('mayor', 'flag', 'Office', "Mayor's Office: what needs you, the city and what is being built", () => (this.mayor.isOpen ? this.mayor.close() : this.mayor.open()), 'office'));
     tb.addRailButton('info', 'stats', 'City Info', 'Statistics, budget, policies, districts, goals', () => this.toggleCityInfo(), 'cityInfo');
     tb.addRailButton('design', 'brush', 'Design', 'Design Studio: describe a building in your own words and your architects will design it', () => (this.studio.isOpen ? this.studio.close() : this.studio.open()));
     tb.addRailButton('research', 'flask', 'Research', 'Research: pay for experiments that give new power, water and waste buildings and city-wide bonuses', () => (this.research.isOpen ? this.research.close() : this.research.open()));
-    tb.addRailGap('rail-spacer');
-    tb.addRailButton('news', 'news', 'News', 'City newspaper', () => this.newspaper.open(), 'news');
-    tb.addRailButton('photo', 'photo', 'Photo', 'Photo mode', () => this.game.setPhotoMode(true), 'photo');
     this.legend = h('div', { class: 'legend-box hidden' });
     this.labels = h('div', { class: 'district-labels' });
     this.tracker = new ResearchTracker(game);
@@ -373,6 +377,8 @@ export class UI {
   private lastInfo: PanelId = 'stats';
 
   toggleCityInfo(): void {
+    // A minimised window comes back rather than closing.
+    if (this.info.classList.contains('min')) return this.info.classList.remove('min');
     if (!this.info.classList.contains('hidden')) {
       this.game.play('close');
       this.closePanel();
@@ -403,7 +409,7 @@ export class UI {
   }
 
   private syncRail(): void {
-    const a = this.toolbar.railButton('analysis');
+    const a = this.hud.querySelector<HTMLElement>('.tb-icon[data-cat="analysis"]');
     const i = this.toolbar.railButton('info');
     if (a) toggle(a, 'active', this.layersOpen);
     toggle(this.hud, 'layers-open', this.layersOpen);
@@ -420,7 +426,8 @@ export class UI {
   }
 
   closeTopmost(): boolean {
-    for (const m of [...this.modals].reverse()) {
+    // The window in front goes first.
+    for (const m of [...this.modals].reverse().sort((a, b) => b.zIndex - a.zIndex)) {
       if (m.isOpen) {
         m.close();
         return true;
@@ -452,13 +459,16 @@ export class UI {
 
   update(dt: number): void {
     if (this.game.state !== 'playing') return;
-    toggle(this.hud, 'left-open', !this.info.classList.contains('hidden') || !this.inspector.el.classList.contains('hidden'));
+    toggle(this.hud, 'left-open', (!this.info.classList.contains('hidden') && !this.info.classList.contains('min')) || !this.inspector.el.classList.contains('hidden'));
     this.topbar.update(dt);
     this.perf.update();
     // The readout follows the pointer over the map only, never over panels.
     this.cursor.update(this.game.input.pointer.inside ? this.game.tool.label() : null);
     this.inspector.update(dt);
     this.research.update();
+    this.mayor.update();
+    const desk = this.toolbar.railButton('mayor');
+    if (desk) toggle(desk, 'has-news', this.mayor.pending() > 0);
     this.studio.update();
     this.bubbles.update(dt);
     this.tracker.update();

@@ -196,7 +196,7 @@ export class RoadRenderer {
       if (city.roads.nodes.has(nid)) buildNode(g, nid, city.roads, city.layout, city.terrain, city.signals.states.has(nid));
     }
     for (const rb of city.roads.roundabouts.values()) {
-      if (chunkOf(rb.x, rb.z) === index) buildIsland(g, rb.x, rb.z, rb.r, rb.r >= 30 ? 'avenue' : 'street', city.terrain);
+      if (chunkOf(rb.x, rb.z) === index) buildIsland(g, rb.x, rb.z, rb.r, rb.r >= 30 ? 'avenue' : 'street', city.terrain, city.roads);
     }
     if (c.mesh) {
       this.group.remove(c.mesh);

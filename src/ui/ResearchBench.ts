@@ -13,7 +13,11 @@ export interface BenchState {
   daysLeft: number;
   /** Waiting for the player. */
   paused: boolean;
+  /** Not started: the apparatus reads the chance instead of progress. */
+  idle?: boolean;
   output: string;
+  /** Hands the output's picture to the callback once it is rendered. */
+  picture?: (set: (url: string) => void) => void;
 }
 export interface Bench { el: SVGSVGElement; preview(chance: number | null, days?: number): void }
 
@@ -53,15 +57,18 @@ export function createBench(s: BenchState): Bench {
   const out = svgEl('path', { class: 'rs-pipe' }, svg);
   const outf = svgEl('path', { class: 'rs-flow' }, svg);
   svgEl('rect', { x: AX, y: AY, width: AW, height: AH, class: 'rs-app' }, svg);
-  const fh = (AH - 8) * s.progress;
-  svgEl('rect', { x: AX + 4, y: AY + AH - 4 - fh, width: AW - 8, height: fh, class: `rs-fill${s.paused ? ' paused' : ''}` }, svg);
+  const fh = (AH - 8) * (s.idle ? s.chance : s.progress);
+  svgEl('rect', { x: AX + 4, y: AY + AH - 4 - fh, width: AW - 8, height: fh, class: `rs-fill${s.paused ? ' paused' : s.idle ? ' idle' : ''}` }, svg);
   for (let i = 1; i < 6; i++) svgEl('line', { x1: AX, x2: AX + 12, y1: AY + (i * AH) / 6, y2: AY + (i * AH) / 6, class: 'rs-tick' }, svg);
-  svgEl('text', { x: AX + AW / 2, y: AY + AH / 2 + 8, 'text-anchor': 'middle', class: 'rs-bp' }, svg, `${Math.round(s.progress * 100)}%`);
-  svgEl('text', { x: AX + AW / 2, y: AY - 10, 'text-anchor': 'middle', class: 'rs-bs' }, svg, s.paused ? 'WAITING FOR YOU' : 'RUNNING');
+  svgEl('text', { x: AX + AW / 2, y: AY + AH / 2 + 8, 'text-anchor': 'middle', class: 'rs-bp' }, svg, `${Math.round((s.idle ? s.chance : s.progress) * 100)}%`);
+  svgEl('text', { x: AX + AW / 2, y: AY - 10, 'text-anchor': 'middle', class: 'rs-bs' }, svg, s.idle ? 'CHANCE' : s.paused ? 'WAITING FOR YOU' : 'RUNNING');
   // Output: the thing being worked toward, still a blueprint.
   const bld = svgEl('g', {}, svg);
-  svgEl('rect', { x: OX, y: 70, width: 150, height: 100, class: 'rs-out' }, bld);
-  for (let r = 0; r < 3; r++) for (let c = 0; c < 4; c++) svgEl('rect', { x: OX + 16 + c * 32, y: 84 + r * 26, width: 18, height: 14, class: 'rs-win' }, bld);
+  svgEl('rect', { x: OX, y: 60, width: 150, height: 115, class: 'rs-out' }, bld);
+  if (s.picture) {
+    const image = svgEl('image', { x: OX + 3, y: 63, width: 144, height: 109 }, bld);
+    s.picture((url) => image.setAttribute('href', url));
+  } else for (let r = 0; r < 3; r++) for (let c = 0; c < 4; c++) svgEl('rect', { x: OX + 16 + c * 32, y: 84 + r * 26, width: 18, height: 14, class: 'rs-win' }, bld);
   // Two short lines, split at a space.
   const words = s.output.split(' ');
   let l1 = '';

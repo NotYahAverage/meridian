@@ -163,6 +163,11 @@ export class TopBar {
       h('div', { class: 'tb-sep' }),
       demand,
       h('div', { class: 'tb-sep' }),
+      // Views and extras live up here to keep the tool rail short.
+      h('button', { class: 'tb-icon', 'data-cat': 'analysis', 'data-tip': 'Map layers: traffic, land value, pollution, coverage…', 'aria-label': 'Analysis', onclick: () => this.game.ui.togglePanel('overlays') }, icon('layers', 17)),
+      action('news', 'News', () => this.game.ui.newspaper.open()),
+      action('photo', 'Photo mode', () => this.game.setPhotoMode(true)),
+      h('div', { class: 'tb-sep' }),
       action('save', 'Save (Ctrl+S)', () => void this.game.save()),
       action('gear', 'Settings', () => this.game.ui.settings.open()),
       action('menu', 'Menu (Esc)', () => this.game.ui.openPause()),
@@ -337,7 +342,6 @@ export class Toolbar {
       ['utilities', 'utilities', 'Utilities', 'Electricity, water and sewage', 'toolUtilities'],
       ['transit', 'bus', 'Transit', 'Buses, metro, airport and harbour', 'toolTransit'],
       ['terrain', 'terrain', 'Landscape', 'Raise, lower and smooth terrain; plant and clear trees', 'toolLandscape'],
-      ['build', 'build', 'Build', 'Open the construction dock', 'toolBuild'],
       ['bulldoze', 'bulldoze', 'Demolish', 'Demolish roads and buildings', 'toolBulldoze'],
     ];
     for (const [id, ic, label, tip, action] of tools) {
@@ -345,7 +349,7 @@ export class Toolbar {
       const badge = h('kbd', { class: 'rail-key', 'aria-hidden': 'true' });
       const b = h('button', { class: `rail-btn${id === 'bulldoze' ? ' danger' : ''}`, 'data-cat': id, 'aria-label': label, onclick: () => this.select(id as Category | 'build') },
         icon(ic, 20), h('span', null, label), badge);
-      this.hints.push({ el: b, badge, tip, action, numbered: id !== 'build' && id !== 'bulldoze' });
+      this.hints.push({ el: b, badge, tip, action, numbered: id !== 'bulldoze' });
       this.buttons.set(id, b);
       this.rail.appendChild(b);
       if (id === 'inspect' || id === 'terrain' || id === 'bulldoze') this.rail.appendChild(h('div', { class: 'rail-sep' }));

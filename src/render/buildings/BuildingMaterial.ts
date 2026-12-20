@@ -23,12 +23,19 @@ varying vec3 vWPos;
 varying vec3 vWNormal;
 varying float vRelY;
 varying float vSlot;
+varying float vCut;
 `;
 
 const VERT_STATE = /* glsl */ `
 {
   vec2 st = vec2(mod(aMeta.x, uStateSize), floor(aMeta.x / uStateSize));
   vState = aMeta.x < 0.0 ? vec4(1.0, 0.0, 0.0, 0.0) : texture2D(uState, (st + 0.5) / uStateSize);
+  // A developer's project isn't squashed: its finished facade shows up to the cladding line.
+  vCut = -1.0;
+  if (mod(floor(vState.b * 255.0 / 8.0 + 0.01), 2.0) > 0.5) {
+    vCut = vState.r * 255.0 - 0.5;
+    vState.r = 1.0;
+  }
   float prog = vState.r;
   vRelY = transformed.y - aMeta.y;
   if (prog < 0.999) transformed.y = aMeta.y + (transformed.y - aMeta.y) * max(prog, 0.03);
@@ -74,6 +81,7 @@ varying vec3 vWPos;
 varying vec3 vWNormal;
 varying float vRelY;
 varying float vSlot;
+varying float vCut;
 uniform float uTime;
 uniform float uNight;
 uniform float uHour;
@@ -91,6 +99,7 @@ ${FACADE_GLSL}
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
+if (vCut > -0.75 && vRelY > vCut) discard;
 {
   vec3 base = m_srgb(diffuseColor.rgb);
   float isWall = 1.0 - step(0.6, abs(vWNormal.y));
@@ -141,5 +150,8 @@ export function createBuildingDepthMaterial(u: BuildingUniforms): THREE.MeshDept
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>\n${VERT_DECL}`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>\n${VERT_STATE}`);
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying float vRelY;\nvarying float vCut;')
+      .replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\nif (vCut > -0.75 && vRelY > vCut) discard;');
   });
 }

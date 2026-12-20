@@ -1,3 +1,4 @@
+import { COMPANY_BY_ID } from '../sim/mayor/Companies';
 import * as THREE from 'three';
 import { SCENARIO_BY_ID } from '../sim/progress/Scenarios';
 import { BuildingState, Zone, zoneBase } from '../sim/types';
@@ -14,7 +15,7 @@ import type { OverlayId } from '../render/overlays/Overlays';
 import { Renderer } from '../render/Renderer';
 import { Keybinds } from './Keybinds';
 import { Thumbnails } from '../render/Thumbnails';
-import { QUALITY_PRESETS } from '../render/shared';
+import { QUALITY_PRESETS, detail } from '../render/shared';
 import { WorldRenderer } from '../render/WorldRenderer';
 import { lotOBB } from '../sim/buildings/Buildings';
 import { City } from '../sim/City';
@@ -211,10 +212,10 @@ export class Game {
     this.attachCity(demo);
     mark('world', t);
     this.speed = 1;
-    this.hour = 17.3;
+    this.hour = 15.5;
     this.state = 'menu';
     const s = demo.startPoint;
-    this.cam.jumpTo({ x: s.x + 160, z: s.z, distance: 620, pitch: 0.62, yaw: -0.9 });
+    this.cam.jumpTo({ x: s.x + 280, z: s.z, distance: 760, pitch: 0.62, yaw: -0.9 });
     this.env.update(this.hour, this.cam.target, this.cam.distance, this.renderer.camera);
     this.env.updateEnvironmentMap(true);
     this.ui.loading.progress('Preparing graphics…', 0.9);
@@ -292,7 +293,7 @@ export class Game {
         if (e.type === 'petition') {
           const p = city.people.petitions.find((x) => x.id === e.petition);
           this.play('notify');
-          if (p) this.ui.toasts.push({ severity: 'warning', icon: 'people', title: 'A petition needs an answer', text: `“${p.text}”`, onClick: () => this.ui.studio.open({ tab: 'people' }), tip: 'Click to answer' });
+          if (p) this.ui.toasts.push({ severity: 'warning', icon: 'people', title: 'A petition needs an answer', text: `“${p.text}”`, onClick: () => this.ui.mayor.open(), tip: 'Click to answer' });
         }
       }),
       city.events.on('bike', (e) => {
@@ -313,6 +314,12 @@ export class Game {
           },
           tip: 'Click to see the street and answer',
         });
+      }),
+      city.events.on('mayor', (e) => {
+        const p = city.mayor.open;
+        if (this.state !== 'playing' || e.type !== 'proposal' || !p) return;
+        this.play('notify');
+        this.ui.toasts.push({ severity: 'info', icon: 'build', title: `${COMPANY_BY_ID.get(p.company)!.name} requests a meeting`, text: `Three schemes for ${p.street}.`, onClick: () => this.ui.mayor.open(), tip: 'Open the Mayor\'s Office' });
       }),
       city.events.on('news', (ed) => {
         if (this.state === 'playing') this.ui.newsToast(ed);
@@ -390,9 +397,9 @@ export class Game {
     this.state = 'menu';
     // The menu backdrop is not a city of yours, so nothing is "playing" any more.
     this.slotId = null;
-    this.hour = 17.3;
+    this.hour = 15.5;
     const s = demo.startPoint;
-    this.cam.jumpTo({ x: s.x + 160, z: s.z, distance: 620, pitch: 0.62, yaw: -0.9 });
+    this.cam.jumpTo({ x: s.x + 280, z: s.z, distance: 760, pitch: 0.62, yaw: -0.9 });
     this.ui.loading.hide();
     this.ui.showMenu();
   }
@@ -678,6 +685,7 @@ export class Game {
     // The interface style is a stylesheet switch on the page (and a few layout choices that read it).
     document.documentElement.dataset.ui = s.uiStyle ?? 'classic';
     this.ui?.applyScale();
+    detail.unlimited = !!QUALITY_PRESETS[s.quality].unlimited;
     this.renderer.setQuality(QUALITY_PRESETS[s.quality]);
     this.env.setShadowSize(QUALITY_PRESETS[s.quality].shadowSize);
     this.env.sun.castShadow = QUALITY_PRESETS[s.quality].shadows;
@@ -723,7 +731,7 @@ export class Game {
         this.env.setShadowSize(QUALITY_PRESETS[this.settings.quality].shadowSize);
       }
     }
-    if (!on || !QUALITY_PRESETS[this.settings.quality].shadows) return;
+    if (!on || detail.unlimited || !QUALITY_PRESETS[this.settings.quality].shadows) return;
     const fps = this.fps;
     this.slowFor = fps > 0 && fps < 28 ? this.slowFor + dt : 0;
     this.fastFor = fps > 50 ? this.fastFor + dt : 0;
@@ -867,6 +875,7 @@ export class Game {
     const actions: [string, () => void][] = [
       ['camReset', () => this.cam.resetView()],
       ['photo', () => this.setPhotoMode(true)],
+      ['office', () => (this.ui.mayor.isOpen ? this.ui.mayor.close() : this.ui.mayor.open())],
       ['pause', () => this.togglePause()],
       ['speed1', () => this.setSpeed(1)],
       ['speed2', () => this.setSpeed(2)],
@@ -956,10 +965,12 @@ export class Game {
       this.orbit += dt * 0.025;
       const s = city.startPoint;
       this.cam.goal.yaw = -0.9 + this.orbit;
-      this.cam.goal.x = s.x + 160;
+      this.cam.goal.x = s.x + 280;
       this.cam.goal.z = s.z;
     }
     this.updateLargeCityMode(dt);
+    // Zoned-but-empty land is drawn hatched: not in pictures, nor while selecting if asked. The zone tool sets its own.
+    if (this.world && this.tool.id !== 'zone') this.world.terrain.uniforms.uZoneOpacity.value = this.photoMode || (this.tool.id === 'inspect' && this.settings.hideZonesInSelect) ? 0 : 0.2;
     city.live.update(dt, mult, this.hour);
     // Disasters run on each computer's own frame timing, so shared cities go without.
     city.disasters.enabled = !!this.settings.disasters && !this.coop;
@@ -1043,8 +1054,6 @@ export class Game {
     }
     this.ui.setPhotoMode(on);
     if (this.world) this.world.icons.visible = !on && this.settings.showIcons;
-    // Zoned-but-empty land is drawn hatched; leave it out of pictures.
-    if (this.world) this.world.terrain.uniforms.uZoneOpacity.value = on ? 0 : 0.2;
   }
 
   /** Saves the current view (without the interface) as a PNG. */

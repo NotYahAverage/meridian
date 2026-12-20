@@ -48,8 +48,50 @@ describe('land ownership', () => {
     const far = land.owned.findIndex((v, i) => !v && !land.isBuyable(i));
     expect(city.buyLand(far).ok).toBe(false);
     while (land.buyable.length) expect(city.buyLand(land.buyable[0]).ok).toBe(true);
-    expect(land.allOwned).toBe(true);
+    expect(land.soldOut).toBe(true);
     expect(city.buyLand(0).ok).toBe(false);
+  });
+
+  it('never sells open water, but lets the city bridge it and reach past it', () => {
+    const city = limited();
+    const land = city.land;
+    land.owned.fill(0);
+    land.share.fill(1);
+    land.owned[0] = 1;
+    land.share[1] = 0;
+    expect(land.isBuyable(1)).toBe(false);
+    expect(city.buyLand(1).error).toBe('The ocean is not for sale');
+    expect(land.isBuyable(2)).toBe(true);
+    const c = Land.center(1);
+    expect(land.ownsPoint(c.x, c.z)).toBe(true);
+    expect(land.holdsDeed(c.x, c.z)).toBe(false);
+  });
+
+  it('prices a shoreline parcel by the square of its dry share', () => {
+    const city = limited();
+    const i = city.land.buyable[0];
+    city.land.share[i] = 1;
+    const full = city.landPrice(i);
+    city.land.share[i] = 0.5;
+    expect(Math.abs(city.landPrice(i) - full / 4)).toBeLessThanOrEqual(1000);
+    city.land.share[i] = 0.001;
+    expect(city.landPrice(i)).toBe(1000);
+  });
+
+  it('counts only water reaching the map edge as ocean, not inland lakes', () => {
+    const land = new Land();
+    // An ocean along the west edge, and a lake in the middle of parcel (5, 5).
+    const c = Land.center(5 * 12 + 5);
+    land.survey((x, z) => x < LAND_TILE / 2 || Math.hypot(x - c.x, z - c.z) < 100);
+    expect(land.share[0]).toBe(0.5);
+    expect(land.share[5 * 12 + 5]).toBe(1);
+    expect(land.isSea(c.x, c.z)).toBe(false);
+  });
+
+  it('measures each parcel from the terrain', () => {
+    const { share } = new City({ name: 'Coast', seed: 31, preset: 'coastal' }).land;
+    expect([...share].every((v) => v >= 0 && v <= 1)).toBe(true);
+    expect([...share].some((v) => v > 0 && v < 1)).toBe(true);
   });
 
   it('survives a save', () => {

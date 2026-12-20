@@ -25,7 +25,7 @@ import { Overlays } from './overlays/Overlays';
 import { PedestrianRenderer, personSize } from './pedestrians/Pedestrians';
 import { PropRenderer } from './props/PropRenderer';
 import { RoadRenderer } from './roads/RoadRenderer';
-import { globalUniforms, view } from './shared';
+import { detail, globalUniforms, view } from './shared';
 import { TerrainRenderer } from './terrain/TerrainRenderer';
 import { VehicleRenderer } from './vehicles/VehicleRenderer';
 import { WaterRenderer } from './water/WaterRenderer';
@@ -73,6 +73,7 @@ export class WorldRenderer {
 
   constructor(readonly city: City, assets: AssetLibrary, private scene: THREE.Scene) {
     this.terrain = new TerrainRenderer(city.terrain, GRID_RES);
+    this.terrain.hasRoad = (x, z, size) => city.roads.segmentsIn(x, z, x + size, z + size).length > 0;
     this.water = new WaterRenderer(city.terrain);
     this.roads = new RoadRenderer(city);
     this.buildings = new BuildingRenderer(city);
@@ -175,7 +176,7 @@ export class WorldRenderer {
     city.vehicles.lodZ = focus.z;
     // Full-rate updates only where cars are big enough on screen for coarser steps to show.
     // From low down, cars a few hundred metres off are specks: only the near ones every frame.
-    city.vehicles.lodRadius = camDist < 500 ? Math.max(250, Math.min(camDist * 1.6, 600)) : Math.max(220, 600 - (camDist - 500) * 0.38);
+    city.vehicles.lodRadius = detail.unlimited ? Infinity : camDist < 500 ? Math.max(250, Math.min(camDist * 1.6, 600)) : Math.max(220, 600 - (camDist - 500) * 0.38);
     this.vehicles.update(city.vehicles, camera, focus, simDt);
     // After a road edit the walking network is rebuilt a few milliseconds a frame (no stutter in big cities).
     city.walk.sliced = true;
